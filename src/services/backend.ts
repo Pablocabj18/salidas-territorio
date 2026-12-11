@@ -1,3 +1,4 @@
+import { validarVersion } from "../utils/recorrido";
 import type { Auth } from "firebase/auth";
 import type { Firestore, Unsubscribe } from "firebase/firestore";
 import firebaseConfig, { firebaseConfigurado } from "../config/firebase";
@@ -249,7 +250,7 @@ export async function actualizarCampana(campana: Campana) {
   await firestoreSdk.setDoc(firestoreSdk.doc(firestore, "campanas", campana.id), campana);
 }
 
-export async function actualizarCuadra(id: string, territorioId: number, estado: EstadoCuadra) {
+export async function actualizarCuadra(id: string, territorioId: number, estado: EstadoCuadra, versionEsperada?: string | null) {
   const progreso: ProgresoCuadra = {
     id,
     territorioId,
@@ -258,15 +259,21 @@ export async function actualizarCuadra(id: string, territorioId: number, estado:
     actualizadoPor: usuarioActual?.uid,
     actualizadoEn: new Date().toISOString(),
   };
-  if (!firebaseConfigurado) return actualizarCuadraLocal(progreso);
+  if (!firebaseConfigurado) {
+    validarVersion(obtenerDatosLocales().progresoCuadras.find(item => item.id === id)?.actualizadoEn, versionEsperada);
+    actualizarCuadraLocal(progreso);
+    return progreso.actualizadoEn!;
+  }
   if (!db || !usuarioActual) throw new Error("Iniciá sesión para actualizar una cuadra reservada.");
   if (!firestoreSdk) throw new Error("La sincronización todavía no está lista.");
   const referencia=firestoreSdk.doc(db,"progresoCuadras",id);
   await firestoreSdk.runTransaction(db,async(transaction)=>{
     const anterior=await transaction.get(referencia);
+    validarVersion(anterior.data()?.actualizadoEn, versionEsperada);
     const historial=[...((anterior.data()?.historial as ProgresoCuadra["historial"])??[]),{estado,fecha:progreso.fecha,registradoEn:progreso.actualizadoEn!}].slice(-12);
     transaction.set(referencia,{...progreso,historial});
   });
+  return progreso.actualizadoEn!;
 }
 
 export async function crearSolicitud(solicitud: Omit<SolicitudTerritorio,"id"|"estado"|"solicitadoPorUid"|"creadoEn">) {

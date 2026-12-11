@@ -388,3 +388,23 @@ dialog::backdrop { background:#222521a8; backdrop-filter:blur(3px); }
     box-shadow: 0 2px 8px #16241d24;
   }
 }
+
+.route-bar { display:none }
+.map-selection-card .route-start { border:0; border-radius:12px; background:#155541; color:white; font:inherit; font-size:13px; font-weight:700; padding:0 15px; min-height:44px; cursor:pointer; grid-column:2/-1 }
+.route-start:disabled { opacity:.5 }
+.en-recorrido .topbar,.en-recorrido .map-mode>.detail-panel,.en-recorrido .map-mode>.sidebar,.en-recorrido #fit-map,.en-recorrido #block-editor { display:none!important }
+.en-recorrido .dashboard.map-mode { position:fixed; inset:0; height:100dvh; min-height:0; z-index:1000 }
+.en-recorrido .route-bar { position:absolute; bottom:calc(14px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); z-index:850; width:min(430px,calc(100% - 24px)); background:white; color:#182c25; border-radius:20px; box-shadow:0 5px 28px #142c2526; padding:12px 16px; display:grid; grid-template-columns:1fr auto; align-items:center; gap:4px 10px }
+.route-bar button { border:0; border-radius:12px; min-height:44px; font-weight:700; padding:0 16px; cursor:pointer; background:#155541; color:white }
+#route-message { font-size:13px; line-height:1.35; grid-column:1/-1 }
+#route-undo { background:#e6f1ed; color:#155541; grid-column:1/-1 }
+.en-recorrido .dashboard.map-mode .maplibregl-ctrl-bottom-right { margin-bottom:185px!important }
+.en-recorrido .map-toolbar { top:calc(12px + env(safe-area-inset-top)) }
+@media(max-width:760px){
+  .map-selection-card .selection-main { touch-action:none; cursor:grab; padding-top:9px }
+  .map-selection-card .selection-main:before { content:""; position:absolute; top:6px; left:calc(50% - 18px); width:36px; height:4px; border-radius:6px; background:#b6bdb9 }
+  .map-selection-card .route-start { grid-column:1/-1 }
+  .map-selection-card.collapsed .route-start { display:none }
+  .map-selection-card:not(.collapsed) { max-height:min(340px,60dvh) }
+  .map-selection-card .selection-toggle { width:36px; height:36px }
+}

@@ -1,3 +1,4 @@
+import { estadoDelPeriodo } from "./utils/recorrido";
 import { GeolocateControl, LngLatBounds, Map, NavigationControl, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -201,6 +202,7 @@ function datosGlobales() {
 const diferencia = diferenciaPorcentual;
 
 function render() {
+  if (recorrido) { actualizarRecorrido(); return; }
   if (mapa) { mapa.remove(); mapa = null; }
   const global = datosGlobales();
   const actual = territorios.find((t) => t.id === seleccionado) ?? territorios[0];
@@ -249,6 +251,7 @@ function render() {
           <div class="map-toolbar"><div><h2>San Francisco</h2></div><div class="map-tools"><button id="map-dimension" class="round-map-action">3D</button><button id="locate-me" class="round-map-action" aria-label="Mostrar mi ubicación" title="Mi ubicación">${icono("ubicacion")}</button><button id="fit-map" class="round-map-action" aria-label="Ver todos los territorios" title="Ver todos">${icono("encuadrar")}</button></div></div>
           <div id="territory-map" aria-label="Mapa interactivo de territorios y cuadras"></div>
           ${editorCuadra()}
+          <div class="route-bar"><strong id="route-count"></strong><button id="route-exit">Salir</button><span id="route-message" role="status"></span><button id="route-undo" hidden>Deshacer</button></div>
           <div class="map-footer"><span><i class="pulse"></i> ${filtrados.length} territorios visibles</span><span>Cartografía © OpenStreetMap · límites: KML del 28/09/2026</span></div>
         </div>
       </section>
@@ -284,6 +287,7 @@ function panelMapa(territorio: Territorio, m: ReturnType<typeof metricasTerritor
     <div class="selection-color" style="--selection:${colorCategoria[territorio.categoria]}"></div>
     <div class="selection-main"><h2>Territorio ${territorio.id}</h2><p><i class="status-dot ${estadoClase}"></i>${m.estado}${m.ultima ? ` · hace ${diasDesde(m.ultima.fecha)} días` : " · sin registros"}</p>${m.cuadrasTotal ? `<small class="block-summary">${m.cuadrasCompletadas}/${m.cuadrasTotal} cuadras completadas${reservadas ? ` · ${reservadas} reservadas` : ""}${m.cuadrasRevisar ? " · revisar división" : ""}</small><div class="block-legend"><span><i class="pending"></i>Pendiente</span><span><i class="progress"></i>En curso</span><span><i class="reserved"></i>Reservada</span><span><i class="complete"></i>Completa</span></div>` : ""}</div>
     <div class="selection-buttons"><button id="share-territory" class="share-action" aria-label="Compartir territorio">${icono("compartir")}</button>${modoCampana && campana ? `<button id="toggle-campaign-complete" class="campaign-complete ${completado ? "done" : ""}" ${puedeEditar ? "" : "disabled"}>${completado ? "✓ Completado" : "Marcar completo"}</button>` : ""}<button id="request-territory" class="request-action">Solicitar</button><button id="view-stats" class="selection-action">Estadísticas <span>→</span></button></div>
+    <button id="route-start" class="route-start" disabled>Iniciar recorrido</button>
   </div>`;
 }
 
@@ -317,6 +321,8 @@ function enfocarTerritorio(id:number) {
   const color=document.querySelector<HTMLElement>(".selection-color");
   const campaignButton=document.querySelector<HTMLButtonElement>("#toggle-campaign-complete");
   const blockSummary=document.querySelector<HTMLElement>(".block-summary");
+  const iniciar = document.querySelector<HTMLButtonElement>("#route-start");
+  if (iniciar) iniciar.disabled = !metrica.cuadrasTotal;
   if(heading) heading.textContent=`Territorio ${id}`;
   if(status) status.innerHTML=`<i class="status-dot ${estadoClase}"></i>${metrica.estado}${metrica.ultima?` · ultima salida hace ${diasDesde(metrica.ultima.fecha)} dias`:" · sin registros"}`;
   color?.style.setProperty("--selection",colorCategoria[territorio.categoria]);
@@ -332,7 +338,7 @@ function enfocarTerritorio(id:number) {
   const points=feature.geometry.coordinates[0] as number[][];
   const bounds=points.reduce((result,point)=>result.extend(point as [number,number]),new LngLatBounds(points[0] as [number,number],points[0] as [number,number]));
   const mobile=window.innerWidth<=760;
-  mapa.fitBounds(bounds,{padding:mobile?{top:115,right:34,bottom:tarjetaMinimizada?150:270,left:34}:{top:125,right:90,bottom:130,left:285},maxZoom:17,duration:720,essential:true});
+  mapa.fitBounds(bounds,{padding:recorrido?{top:80,right:30,bottom:180,left:30}:mobile?{top:115,right:34,bottom:tarjetaMinimizada?150:270,left:34}:{top:125,right:90,bottom:130,left:285},maxZoom:17,duration:720,essential:true});
   const url=new URL(location.href);url.searchParams.set("t",String(id));history.replaceState({},"",url);
 }
 
@@ -417,7 +423,7 @@ function cuadrasConEstado() {
     features: geometriasCuadras.features.map((feature:any) => {
       const progreso = progresos.get(String(feature.properties?.id));
       const reserva = reservaActiva(String(feature.properties?.id));
-      return { ...feature, properties: { ...feature.properties, estado: progreso?.estado ?? "Pendiente", fechaEstado: progreso?.fecha ?? "", reservada: Boolean(reserva), reservaHasta: reserva?.hasta ?? "" } };
+      return { ...feature, properties: { ...feature.properties, estado: recorrido ? estadoRecorrido(String(feature.properties.id)) : progreso?.estado ?? "Pendiente", fechaEstado: progreso?.fecha ?? "", reservada: Boolean(reserva), reservaHasta: reserva?.hasta ?? "" } };
     }),
   };
 }
@@ -572,12 +578,16 @@ function iniciarMapa(visibles: Territorio[]) {
         mapa.addLayer({id:"cuadras-labels",type:"symbol",source:"cuadras",minzoom:15.2,filter:blockFilter,layout:{
           "text-field":["concat","C",["to-string",["get","numero"]]],"text-font":["Noto Sans Bold"],"text-size":11,"text-allow-overlap":false,
         },paint:{"text-color":"#25302a","text-halo-color":"rgba(255,255,255,.95)","text-halo-width":2}});
-        mapa.on("click","cuadras-fill",(event:any)=>{const id=String(event.features?.[0]?.properties?.id||"");if(id)mostrarEditorCuadra(id);});
+        mapa.on("click","cuadras-fill",(event:any)=>{const id=String(event.features?.[0]?.properties?.id||"");if (!id) return;
+          if (recorrido) void marcarPaso(id, Number(event.features[0].properties.numero));
+          else mostrarEditorCuadra(id);});
         mapa.on("mouseenter","cuadras-fill",()=>{if(mapa)mapa.getCanvas().style.cursor="pointer";});
         mapa.on("mouseleave","cuadras-fill",()=>{if(mapa)mapa.getCanvas().style.cursor="";});
+        const iniciar = document.querySelector<HTMLButtonElement>("#route-start");
+        if (iniciar) iniciar.disabled = !blocksData.features.some((f:any) => Number(f.properties.territorioId) === seleccionado);
         if(cuadraSeleccionada)setTimeout(()=>mostrarEditorCuadra(cuadraSeleccionada!),0);
       }
-      const seleccionar=(event:any)=>{if(mapa?.getLayer("cuadras-fill")&&mapa.queryRenderedFeatures(event.point,{layers:["cuadras-fill"]}).length)return;const id=Number(event.features?.[0]?.properties?.id);if(id)enfocarTerritorio(id);};
+      const seleccionar=(event:any)=>{if(recorrido)return;if(mapa?.getLayer("cuadras-fill")&&mapa.queryRenderedFeatures(event.point,{layers:["cuadras-fill"]}).length)return;const id=Number(event.features?.[0]?.properties?.id);if(id)enfocarTerritorio(id);};
       mapa.on("click","territorios-fill",seleccionar);
       mapa.on("mouseenter","territorios-fill",()=>{if(mapa)mapa.getCanvas().style.cursor="pointer";});
       mapa.on("mouseleave","territorios-fill",()=>{if(mapa)mapa.getCanvas().style.cursor="";});
@@ -912,7 +922,137 @@ async function accederConGoogle(origen?: HTMLButtonElement) {
   }
 }
 
+let recorrido = false;
+let guardandoPaso = false;
+let ultimoPaso: { id: string; anterior: EstadoCuadra; numero: number; version: string } | null = null;
+
+function configurarFicha() {
+  const ficha = document.querySelector<HTMLElement>(".map-selection-card");
+  const boton = ficha?.querySelector<HTMLButtonElement>("#toggle-selection-card");
+  const zona = ficha?.querySelector<HTMLElement>(".selection-main");
+  if (!ficha || !boton || !zona) return;
+  function minimizar(valor: boolean) {
+    tarjetaMinimizada = valor;
+    ficha!.classList.toggle("collapsed", valor);
+    ficha!.closest(".dashboard")?.classList.toggle("selection-collapsed", valor);
+    boton!.setAttribute("aria-expanded", String(!valor));
+    boton!.setAttribute("aria-label", valor ? "Expandir ficha" : "Minimizar ficha");
+    boton!.textContent = valor ? "⌃" : "⌄";
+  }
+  minimizar(tarjetaMinimizada);
+  boton.onclick = () => minimizar(!tarjetaMinimizada);
+  let inicio: number | null = null;
+  zona.onpointerdown = e => {
+    if (window.innerWidth > 760 || !e.isPrimary || e.button !== 0) return;
+    inicio = e.clientY;
+    zona.setPointerCapture(e.pointerId);
+  };
+  zona.onpointermove = e => {
+    if (inicio === null || !zona.hasPointerCapture(e.pointerId)) return;
+    const delta = e.clientY - inicio;
+    ficha.style.transform = "translateY(" + Math.max(-38, Math.min(65, delta)) + "px)";
+  };
+  zona.onlostpointercapture = () => { inicio = null; ficha.style.transform = ""; };
+  zona.onpointerup = e => {
+    if (inicio === null || !zona.hasPointerCapture(e.pointerId)) return;
+    const delta = e.clientY - inicio;
+    if (Math.abs(delta) >= 28) minimizar(delta > 0);
+    else if (Math.abs(delta) < 5 && tarjetaMinimizada) minimizar(false);
+  };
+}
+
+function estadoRecorrido(id: string): EstadoCuadra {
+  const avance = datosAplicacion.progresoCuadras.find(item => item.id === id);
+  return estadoDelPeriodo(avance, inicioCobertura());
+}
+
+function actualizarRecorrido() {
+  const territorio = territorios.find(t => t.id === seleccionado);
+  if (!recorrido || !territorio) return;
+  const m = metricasTerritorio(territorio);
+  document.querySelector("#route-count")!.textContent = "T" + seleccionado + " · " + m.cuadrasCompletadas + "/" + m.cuadrasTotal + " cuadras";
+  const fuente = mapa?.getSource<import("maplibre-gl").GeoJSONSource>("cuadras");
+  fuente?.setData(cuadrasConEstado());
+}
+
+function avisoRecorrido(texto: string) {
+  const aviso = document.querySelector("#route-message");
+  if (aviso) aviso.textContent = texto;
+}
+
+async function marcarPaso(id: string, numero: number, deshacer = false) {
+  if (!recorrido || guardandoPaso) return;
+  if (!puedeEditarCuadra(id) || (firebaseConfigurado && !usuario)) {
+    avisoRecorrido("Sin permiso para editar C" + numero);
+    return;
+  }
+  const anterior = estadoRecorrido(id);
+  if (deshacer && (ultimoPaso?.id !== id || anterior !== "Completada")) return;
+  if (!deshacer && anterior === "Completada") {
+    avisoRecorrido("C" + numero + " ya está completada");
+    return;
+  }
+  guardandoPaso = true;
+  const salir = document.querySelector<HTMLButtonElement>("#route-exit")!;
+  const revertir = document.querySelector<HTMLButtonElement>("#route-undo")!;
+  salir.disabled = revertir.disabled = true;
+  avisoRecorrido("Guardando C" + numero + "…");
+  try {
+    const esperada = deshacer ? ultimoPaso!.version : datosAplicacion.progresoCuadras.find(item => item.id === id)?.actualizadoEn ?? null;
+    const version = await actualizarCuadra(id, seleccionado, deshacer ? ultimoPaso!.anterior : "Completada", esperada);
+    refrescarDatosLocales();
+    ultimoPaso = deshacer ? null : { id, numero, anterior, version };
+    revertir.hidden = !ultimoPaso;
+    revertir.textContent = "Deshacer C" + numero;
+    actualizarRecorrido();
+    avisoRecorrido("C" + numero + (deshacer ? " restaurada" : " completada"));
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("La cuadra cambió")) {
+      ultimoPaso = null;
+      revertir.hidden = true;
+      avisoRecorrido(error.message);
+      return;
+    }
+    avisoRecorrido("No se guardó C" + numero + ". Revisá la conexión y los permisos.");
+  } finally {
+    guardandoPaso = false;
+    salir.disabled = revertir.disabled = false;
+  }
+}
+
+window.addEventListener("keydown", event => { if (event.key === "Escape") salirRecorrido(); });
+
+function iniciarRecorrido() {
+  if (!mapa?.getLayer("cuadras-fill")) return;
+  recorrido = true;
+  ultimoPaso = null;
+  cuadraSeleccionada = null;
+  document.body.classList.add("en-recorrido");
+  mapa.resize();
+  enfocarTerritorio(seleccionado);
+  mapa.setPaintProperty("cuadras-fill", "fill-color", ["match", ["get","estado"], "Completada","#24935b","En curso","#e39a1b","#3182ec"]);
+  mapa.setPaintProperty("cuadras-fill", "fill-opacity", ["match", ["get","estado"], "Completada",.24,.52]);
+  mapa.setLayoutProperty("cuadras-labels","text-field",["concat",["case",["==",["get","estado"],"Completada"],"✓ ",""],"C",["to-string",["get","numero"]]]);
+  actualizarRecorrido();
+  const editable = geometriasCuadras.features.some((f:any) => Number(f.properties.territorioId) === seleccionado && puedeEditarCuadra(String(f.properties.id)));
+  avisoRecorrido(editable ? "Tocá una cuadra azul o en curso para completarla" : "Solo lectura · Azul: pendiente");
+  controlUbicacion?.once("error", () => { if (recorrido) avisoRecorrido("GPS no disponible. Podés seguir usando el mapa."); });
+  controlUbicacion?.trigger();
+}
+
+function salirRecorrido() {
+  if (!recorrido || guardandoPaso) return;
+  recorrido = false;
+  document.body.classList.remove("en-recorrido");
+  render();
+}
+
 function bindEvents() {
+  document.querySelector("#route-start")?.addEventListener("click", iniciarRecorrido);
+  document.querySelector("#route-exit")?.addEventListener("click", salirRecorrido);
+  document.querySelector("#route-undo")?.addEventListener("click", () => {
+    if (ultimoPaso) void marcarPaso(ultimoPaso.id, ultimoPaso.numero, true);
+  });
   bindBlockEditor();
   document.querySelectorAll<HTMLButtonElement>("[data-panel]").forEach(b=>b.addEventListener("click",()=>{panelActivo=b.dataset.panel as Panel;render();}));
   document.querySelectorAll<HTMLButtonElement>("[data-category]").forEach(b=>b.addEventListener("click",()=>{categoriaActiva=b.dataset.category as Categoria|"Todas";render();}));
@@ -928,7 +1068,7 @@ function bindEvents() {
   document.querySelector("#share-territory")?.addEventListener("click",async()=>{const url=new URL(location.href);url.searchParams.set("t",String(seleccionado));const data={title:`Territorio ${seleccionado}`,text:`Territorio ${seleccionado} · San Francisco`,url:url.toString()};try{if(navigator.share)await navigator.share(data);else{await navigator.clipboard.writeText(url.toString());alert("Enlace copiado");}}catch{/* compartir cancelado */}});
   document.querySelector("#open-report")?.addEventListener("click",()=>{panelActivo="informe";render();});
   document.querySelector("#view-stats")?.addEventListener("click",()=>{panelActivo="estadisticas";render();});
-  document.querySelector("#toggle-selection-card")?.addEventListener("click",()=>{tarjetaMinimizada=!tarjetaMinimizada;render();});
+  configurarFicha();
   document.querySelector("#print-report")?.addEventListener("click",()=>window.print());
   document.querySelector("#open-program")?.addEventListener("click",()=>document.querySelector<HTMLDialogElement>("#program-dialog")?.showModal());
   document.querySelector("#print-program")?.addEventListener("click",imprimirPrograma);
