@@ -33,7 +33,7 @@ function estadoLocal(mensaje = "Datos de demostración guardados en este disposi
   return { modo: "local", conectado: true, configurado: false, mensaje };
 }
 
-export async function iniciarBackend(observar: Observador, observarEstado: ObservadorEstado, observarUsuario: ObservadorUsuario) {
+export async function iniciarBackend(observar: Observador, observarEstado: ObservadorEstado, observarUsuario: ObservadorUsuario, informarError: (error: unknown) => void) {
   if (!firebaseConfigurado) {
     observar(obtenerDatosLocales());
     observarEstado(estadoLocal());
@@ -53,6 +53,7 @@ export async function iniciarBackend(observar: Observador, observarEstado: Obser
     localCache: firestoreModule.persistentLocalCache({ tabManager: firestoreModule.persistentMultipleTabManager() }),
   });
   auth = authModule.getAuth(app);
+  void authModule.getRedirectResult(auth).catch(informarError);
   const datos: DatosAplicacion = { registros: [], asignaciones: [], campanas: [], progresoCuadras: [], solicitudes: [], reservas: [], configuracion: [] };
   const publicar = () => observar({
     registros: [...datos.registros],
@@ -99,22 +100,37 @@ export async function iniciarBackend(observar: Observador, observarEstado: Obser
       observarUsuario(null);
       return;
     }
-    const admin = await firestoreModule.getDoc(firestoreModule.doc(db!, "administradores", user.uid));
+    cancelarSolicitudes?.();
+    cancelarSolicitudes = null;
+    datos.solicitudes = [];
     usuarioActual = {
       uid: user.uid,
       nombre: user.displayName || "Usuario",
       email: user.email || "",
       foto: user.photoURL || undefined,
-      rol: admin.exists() && admin.data().activo === true ? "administrador" : "visitante",
+      rol: "visitante",
     };
-    cancelarSolicitudes?.();
+    const sesion = usuarioActual;
+    observarUsuario(sesion);
+    publicar();
+    try {
+      const admin = await firestoreModule.getDoc(firestoreModule.doc(db!, "administradores", user.uid));
+      if (usuarioActual !== sesion) return;
+      if (admin.exists() && admin.data().activo === true) {
+        usuarioActual = { ...sesion, rol: "administrador" };
+        observarUsuario(usuarioActual);
+      }
+    } catch (error) {
+      if (usuarioActual !== sesion) return;
+      console.error(error);
+      informarError(new Error("Ingresaste como visitante. No se pudieron verificar tus permisos. Recargá para reintentar."));
+    }
     const solicitudesBase = firestoreModule.collection(db!, "solicitudes");
     const solicitudesQuery = usuarioActual.rol === "administrador" ? solicitudesBase : firestoreModule.query(solicitudesBase, firestoreModule.where("solicitadoPorUid", "==", user.uid));
     cancelarSolicitudes = firestoreModule.onSnapshot(solicitudesQuery, (snapshot) => {
       datos.solicitudes = snapshot.docs.map((item) => ({ id:item.id, ...item.data() } as SolicitudTerritorio));
       publicar();
     });
-    observarUsuario(usuarioActual);
   }));
 
   return () => {
@@ -135,7 +151,8 @@ export async function iniciarSesion() {
   const proveedor = new authSdk.GoogleAuthProvider();
   proveedor.setCustomParameters({ prompt: "select_account" });
 
-  if (preferirRedireccionAuth(window.innerWidth, navigator.userAgent)) {
+  const mismoDominio = window.location.host === firebaseConfig.authDomain;
+  if (preferirRedireccionAuth(window.innerWidth, navigator.userAgent, mismoDominio)) {
     await authSdk.signInWithRedirect(auth, proveedor);
     return;
   }
@@ -150,6 +167,7 @@ export async function iniciarSesion() {
       "auth/operation-not-supported-in-this-environment",
     ].includes(codigo ?? "");
     if (!popupBloqueado) throw error;
+    if (!mismoDominio) throw new Error("Abrí el sitio en Chrome o Safari y permití las ventanas emergentes para ingresar con Google.");
     await authSdk.signInWithRedirect(auth, proveedor);
   }
 }

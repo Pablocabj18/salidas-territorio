@@ -844,7 +844,10 @@ function mostrarError(error: unknown) {
   alert(error instanceof Error ? error.message : "No se pudo completar la acción.");
 }
 
+let ingresando = false;
 async function accederConGoogle(origen?: HTMLButtonElement) {
+  if (ingresando) return;
+  ingresando = true;
   const textoOriginal = origen?.innerHTML;
   if (origen) {
     origen.disabled = true;
@@ -853,13 +856,13 @@ async function accederConGoogle(origen?: HTMLButtonElement) {
   }
   try {
     await iniciarSesion();
-  } catch (error) {
+  } finally {
+    ingresando = false;
     if (origen && textoOriginal) origen.innerHTML = textoOriginal;
     if (origen) {
       origen.disabled = false;
       origen.removeAttribute("aria-busy");
     }
-    throw error;
   }
 }
 
@@ -999,5 +1002,5 @@ function bindEvents() {
 
 render();
 fetch(`${import.meta.env.BASE_URL}cuadras.geojson`).then((response)=>response.ok?response.json():null).then((data)=>{if(data){geometriasCuadras=data;render();}}).catch((error)=>console.warn("No se pudieron cargar las cuadras",error));
-iniciarBackend((datos)=>{datosAplicacion=datos;render();},(estado)=>{estadoDatos=estado;render();},(sesion)=>{usuario=sesion;render();});
+iniciarBackend((datos)=>{datosAplicacion=datos;render();},(estado)=>{estadoDatos=estado;render();},(sesion)=>{usuario=sesion;render();},mostrarError).catch(mostrarError);
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).then((registro)=>registro.update()).catch(()=>undefined));

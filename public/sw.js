@@ -1,4 +1,4 @@
-const CACHE = "territorios-oeste-shell-v12";
+const CACHE = "territorios-oeste-shell-v13";
 const BASE = new URL("./", self.registration.scope).pathname;
 const SHELL = [BASE, `${BASE}territorios.geojson`, `${BASE}cuadras.geojson`, `${BASE}manifest.webmanifest`, `${BASE}app-icon.svg`];
 // Archivos sin hash en el nombre: se piden primero a la red para que una nueva geometría llegue sin cambiar la versión del caché.
@@ -24,7 +24,7 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/__/auth/")) return;
   if (request.mode === "navigate") {
     event.respondWith(fetch(request).then((response) => guardar(BASE, response)).catch(() => caches.match(BASE)));
     return;
