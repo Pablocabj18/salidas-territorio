@@ -408,3 +408,28 @@ dialog::backdrop { background:#222521a8; backdrop-filter:blur(3px); }
   .map-selection-card:not(.collapsed) { max-height:min(340px,60dvh) }
   .map-selection-card .selection-toggle { width:36px; height:36px }
 }
+
+.today-card,.more-list,.pending-list,.route-result { padding:16px; border-radius:18px; background:white; border:1px solid #dedfd9; margin:12px 0 }
+.today-card { background:#eaf4ee; border-color:#cce1d4; color:#153c2c }
+.today-card p,.route-result p { font-size:15px; margin:8px 0; overflow-wrap:anywhere }
+.today-card>div { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px }
+.today-card button,.walk-link,.route-result button,.today-card a,.more-list button { display:flex; justify-content:center; align-items:center; min-height:44px; padding:10px 14px; border:0; border-radius:12px; font-size:14px; font-weight:650; cursor:pointer; color:#155541; background:white; text-decoration:none }
+.walk-link,.today-card button,.route-result .walk-link { background:#155541; color:white }
+.walk-link,.route-result button { width:100%; margin-top:8px }
+.map-mode .detail-panel>.walk-link { margin:0 0 6px; background:#fff; color:#155541; box-shadow:0 3px 12px #142c251a }
+.more-list { padding:4px 8px }
+.more-list button { width:100%; justify-content:space-between; text-align:left }
+.group-label,.pending-list summary { font-size:15px; font-weight:650; margin:20px 0 10px }
+.pending-list summary { margin:0; cursor:pointer }
+.pending-list[open] summary { margin-bottom:12px }
+.route-result { margin:0; border:0; padding:24px }
+.route-result small { display:block; margin:12px 0 18px; color:#555e58 }
+#route-summary { width:min(92vw,380px); padding:0; border:0; border-radius:22px }
+@media(max-width:760px){
+  .map-mode .map-selection-card.collapsed { grid-template-columns:4px minmax(0,1fr) auto; padding-right:46px; gap:7px }
+  .map-selection-card.collapsed .route-start { display:block; grid-column:3; font-size:12px; padding:0 10px }
+  .map-selection-card.collapsed .selection-main h2 { font-size:clamp(13px,4vw,18px); white-space:nowrap }
+  .map-selection-card.collapsed .selection-toggle { top:13px }
+  .main-nav .nav-button { min-width:0; font-size:10px; white-space:nowrap }
+  .map-mode.selection-collapsed:has(.walk-link) .maplibregl-ctrl-bottom-right { margin-bottom:138px!important }
+}

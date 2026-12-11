@@ -24,11 +24,11 @@ export interface RegistroSalida {
   territorioIds?: number[];
   asignacionId?: string;
   cuadraIds?: string[];
-  hermanos: number;
+  hermanos?: number;
   modalidad: Modalidad;
   cobertura: number;
-  revisitas: number;
-  cursos: number;
+  revisitas?: number;
+  cursos?: number;
   observacion: string;
   demo?: boolean;
   creadoPor?: string;

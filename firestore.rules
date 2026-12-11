@@ -27,9 +27,8 @@ service cloud.firestore {
       allow read: if true;
       allow create, update: if isAdmin()
         && validTerritory(request.resource.data.territorioId)
-        && request.resource.data.hermanos is int
-        && request.resource.data.hermanos >= 1
-        && request.resource.data.hermanos <= 99
+        && (!("hermanos" in request.resource.data) || (request.resource.data.hermanos is int
+          && request.resource.data.hermanos >= 1 && request.resource.data.hermanos <= 99))
         && request.resource.data.cobertura is int
         && request.resource.data.cobertura >= 0
         && request.resource.data.cobertura <= 100;

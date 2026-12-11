@@ -1,3 +1,4 @@
+import { fechaIsoLocal } from "../utils/programa";
 import { validarVersion } from "../utils/recorrido";
 import type { Auth } from "firebase/auth";
 import type { Firestore, Unsubscribe } from "firebase/firestore";
@@ -255,7 +256,7 @@ export async function actualizarCuadra(id: string, territorioId: number, estado:
     id,
     territorioId,
     estado,
-    fecha: new Date().toISOString().slice(0, 10),
+    fecha: fechaIsoLocal(new Date()),
     actualizadoPor: usuarioActual?.uid,
     actualizadoEn: new Date().toISOString(),
   };
@@ -297,7 +298,7 @@ export async function resolverSolicitud(id:string,estado:"Aprobada"|"Rechazada")
     const solicitud={id,...solicitudSnap.data()} as SolicitudTerritorio;
     const privadas=solicitud.cuadraIds.map((cuadraId)=>firestoreSdk!.doc(firestore,"reservasPrivadas",cuadraId));
     const existentes=estado==="Aprobada"?await Promise.all(privadas.map((ref)=>transaction.get(ref))):[];
-    const hoy=new Date().toISOString().slice(0,10);
+    const hoy=fechaIsoLocal(new Date());
     if(existentes.some((item)=>item.exists()&&item.data().hasta>=hoy&&item.data().solicitudId!==id))throw new Error("Una o más cuadras ya están reservadas.");
     transaction.update(solicitudRef,{estado,resueltoEn:new Date().toISOString(),resueltoPor:usuarioActual!.uid});
     if(estado==="Aprobada")solicitud.cuadraIds.forEach((cuadraId)=>{
