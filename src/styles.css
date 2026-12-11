@@ -377,3 +377,14 @@ dialog::backdrop { background:#222521a8; backdrop-filter:blur(3px); }
   body.printing-program .program-scroll{overflow:visible;box-shadow:none}body.printing-program .program-table{min-width:0;width:100%}body.printing-program .program-table .program-title-row th{height:15mm;background:#c8ddee!important;color:#5d5e60!important}body.printing-program .program-title-row strong,body.printing-program .program-title-row span{position:static;width:auto}body.printing-program .program-table .program-column-row th{height:9mm;background:#0b3d63!important;color:#fff!important;font-size:11px}body.printing-program .program-table td{height:9mm;padding:2mm 2.5mm;font-size:10px}body.printing-program .program-table tr{break-inside:avoid}body.printing-program .program-table .program-day{position:static;box-shadow:none}body.printing-program .program-table .day-light .program-day,body.printing-program .program-table .day-light .program-time{background:#c9deef!important}body.printing-program .program-table .day-strong .program-day,body.printing-program .program-table .day-strong .program-time{background:#70a8d5!important}body.printing-program .program-row-actions{display:none!important}body.printing-program .program-groups{padding-right:2.5mm!important}
   @page { size:A4 landscape; margin:7mm; }
 }
+
+#map-dimension { font-size: 14px; font-weight: 700; }
+@media (max-width: 760px) {
+  .map-mode #map-dimension {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    background: #fff;
+    box-shadow: 0 2px 8px #16241d24;
+  }
+}

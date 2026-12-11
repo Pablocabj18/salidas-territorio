@@ -48,7 +48,7 @@ let controlUbicacion: GeolocateControl | null = null;
 let geometriasTerritorios: any = null;
 let geometriasCuadras: any = null;
 let cuadraSeleccionada: string | null = null;
-let vistaMapa: { centro: [number, number]; zoom: number } = { centro: [-62.10888, -31.41975], zoom: 14 };
+let vistaMapa: { centro: [number, number]; zoom: number; pitch: number; bearing: number } = { centro: [-62.10888, -31.41975], zoom: 14, pitch: 0, bearing: 0 };
 let mapaInicializado = false;
 let datosAplicacion: DatosAplicacion = obtenerDatosLocales();
 let estadoDatos: EstadoDatos = { modo: "local", conectado: true, configurado: firebaseConfigurado, mensaje: "Cargando datos" };
@@ -246,7 +246,7 @@ function render() {
           <article><span>Apoyo promedio</span><strong>${global.apoyo}</strong><small>hermanos por salida</small></article>
         </div>
         <div class="map-card">
-          <div class="map-toolbar"><div><span class="eyebrow">MAPA DE TERRITORIOS</span><h2>San Francisco</h2><small>Calles reales · selecciona un sector</small></div><div class="map-tools"><button id="locate-me" class="round-map-action" aria-label="Mostrar mi ubicación" title="Mi ubicación">${icono("ubicacion")}</button><button id="fit-map" class="round-map-action" aria-label="Ver todos los territorios" title="Ver todos">${icono("encuadrar")}</button></div></div>
+          <div class="map-toolbar"><div><h2>San Francisco</h2></div><div class="map-tools"><button id="map-dimension" class="round-map-action">3D</button><button id="locate-me" class="round-map-action" aria-label="Mostrar mi ubicación" title="Mi ubicación">${icono("ubicacion")}</button><button id="fit-map" class="round-map-action" aria-label="Ver todos los territorios" title="Ver todos">${icono("encuadrar")}</button></div></div>
           <div id="territory-map" aria-label="Mapa interactivo de territorios y cuadras"></div>
           ${editorCuadra()}
           <div class="map-footer"><span><i class="pulse"></i> ${filtrados.length} territorios visibles</span><span>Cartografía © OpenStreetMap · límites: KML del 28/09/2026</span></div>
@@ -282,7 +282,7 @@ function panelMapa(territorio: Territorio, m: ReturnType<typeof metricasTerritor
   return `<div class="map-selection-card ${tarjetaMinimizada ? "collapsed" : ""}">
     <button id="toggle-selection-card" class="selection-toggle" aria-label="${tarjetaMinimizada ? "Expandir" : "Minimizar"} ficha">${tarjetaMinimizada ? "⌃" : "⌄"}</button>
     <div class="selection-color" style="--selection:${colorCategoria[territorio.categoria]}"></div>
-    <div class="selection-main"><span class="eyebrow">SELECCION ACTUAL</span><h2>Territorio ${territorio.id}</h2><p><i class="status-dot ${estadoClase}"></i>${m.estado}${m.ultima ? ` · ultima salida hace ${diasDesde(m.ultima.fecha)} dias` : " · sin registros"}</p>${m.cuadrasTotal ? `<small class="block-summary">${m.cuadrasCompletadas}/${m.cuadrasTotal} cuadras completadas${reservadas ? ` · ${reservadas} reservadas` : ""}${m.cuadrasRevisar ? " · revisar división" : ""}</small><div class="block-legend"><span><i class="pending"></i>Pendiente</span><span><i class="progress"></i>En curso</span><span><i class="reserved"></i>Reservada</span><span><i class="complete"></i>Completa</span></div>` : ""}</div>
+    <div class="selection-main"><h2>Territorio ${territorio.id}</h2><p><i class="status-dot ${estadoClase}"></i>${m.estado}${m.ultima ? ` · hace ${diasDesde(m.ultima.fecha)} días` : " · sin registros"}</p>${m.cuadrasTotal ? `<small class="block-summary">${m.cuadrasCompletadas}/${m.cuadrasTotal} cuadras completadas${reservadas ? ` · ${reservadas} reservadas` : ""}${m.cuadrasRevisar ? " · revisar división" : ""}</small><div class="block-legend"><span><i class="pending"></i>Pendiente</span><span><i class="progress"></i>En curso</span><span><i class="reserved"></i>Reservada</span><span><i class="complete"></i>Completa</span></div>` : ""}</div>
     <div class="selection-buttons"><button id="share-territory" class="share-action" aria-label="Compartir territorio">${icono("compartir")}</button>${modoCampana && campana ? `<button id="toggle-campaign-complete" class="campaign-complete ${completado ? "done" : ""}" ${puedeEditar ? "" : "disabled"}>${completado ? "✓ Completado" : "Marcar completo"}</button>` : ""}<button id="request-territory" class="request-action">Solicitar</button><button id="view-stats" class="selection-action">Estadísticas <span>→</span></button></div>
   </div>`;
 }
@@ -358,15 +358,15 @@ function panelPlanificacion() {
   const puedeEditar = estadoDatos.modo === "local" || usuario?.rol === "administrador";
   const puedeSolicitar = estadoDatos.modo === "local" || firebaseConfigurado;
   const solicitudes = [...datosAplicacion.solicitudes].sort((a,b)=>b.creadoEn.localeCompare(a.creadoEn)).slice(0,8);
-  return `<div class="detail-head"><div><span class="eyebrow">ORGANIZACIÓN</span><h2>Planificación</h2></div><button id="open-program" class="print-button">Ver programa</button></div>
-    ${firebaseConfigurado && !usuario ? '<button class="login-callout" data-login><b class="google-mark" aria-hidden="true">G</b><span><strong>Ingresar con Google</strong><small>Solicitá territorios y seguí tus pedidos</small></span><i>→</i></button>' : ""}
-    ${campana ? `<div class="campaign-card"><div class="campaign-heading"><span>CAMPAÑA ACTIVA</span><b>${escaparHtml(campana.nombre)}</b></div><strong>${campana.completados.length}<small>/${campana.territorioIds.length}</small></strong><div class="report-progress"><i style="width:${porcentajeCampana}%"></i></div><p>${porcentajeCampana}% completado · ${formatearRango(campana.desde, campana.hasta)}</p></div>` : '<div class="empty-campaign"><strong>Sin campaña activa</strong><p>Podés crear una para seguir el avance territorial.</p></div>'}
+  return `<div class="detail-head"><div><h2>Planificación</h2></div><button id="open-program" class="print-button">Ver programa</button></div>
+    ${firebaseConfigurado && !usuario ? '<button class="login-callout" data-login><b class="google-mark" aria-hidden="true">G</b><span><strong>Ingresar con Google</strong></span><i>→</i></button>' : ""}
+    ${campana ? `<div class="campaign-card"><div class="campaign-heading"><span>CAMPAÑA ACTIVA</span><b>${escaparHtml(campana.nombre)}</b></div><strong>${campana.completados.length}<small>/${campana.territorioIds.length}</small></strong><div class="report-progress"><i style="width:${porcentajeCampana}%"></i></div><p>${porcentajeCampana}% completado · ${formatearRango(campana.desde, campana.hasta)}</p></div>` : '<div class="empty-campaign"><strong>Sin campaña activa</strong></div>'}
     <div class="section-title"><span>Próximas salidas</span><button id="new-assignment" ${puedeEditar ? "" : "disabled"}>+ Nueva salida</button></div>
     <div class="assignment-list">${proximas.map(tarjetaAsignacion).join("") || '<p class="empty">No hay asignaciones próximas.</p>'}</div>
     ${finalizadas.length?`<div class="section-title"><span>Finalizadas recientemente</span></div><div class="assignment-list completed-list">${finalizadas.map(tarjetaAsignacion).join("")}</div>`:""}
     <div class="section-title"><span>Solicitudes personales</span><button id="request-from-planning" ${puedeSolicitar ? "" : "disabled"}>+ Solicitar T${seleccionado}</button></div>
     <div class="request-list">${solicitudes.map(tarjetaSolicitud).join("") || `<p class="empty">${firebaseConfigurado && !usuario ? "Ingresá para solicitar y ver tus pedidos." : "Todavía no hay solicitudes."}</p>`}</div>
-    <div class="planner-intro"><strong>Prioridades sugeridas</strong><p>Se ordenan por días desde la última salida y luego sirven de base al programa. Son ayudas organizativas, no evaluaciones personales.</p></div>
+    <div class="planner-intro"><strong>Prioridades sugeridas</strong><p>Por días sin salida.</p></div>
     <div class="priority-list">${prioridades.map(({t,m},i)=>`<button data-select="${t.id}" class="priority-item"><span class="priority-number">${i+1}</span><div><strong>Territorio ${t.id}</strong><small>${m.ultima ? `${diasDesde(m.ultima.fecha)} días sin salida` : "Sin registros"}</small></div><span class="priority-arrow">→</span></button>`).join("")}</div>
     <div class="insight-card"><span class="insight-icon">↗</span><div><strong>Territorios con apoyo bajo</strong><p>${bajoApoyo.length ? bajoApoyo.map(({t})=>t.id).join(", ") : "No se detectaron casos este mes"}</p></div></div>
     <div class="planner-actions"><button id="new-campaign" ${puedeEditar ? "" : "disabled"}>${campana ? "Nueva campaña" : "Crear campaña"}</button><button id="open-report">Ver informe</button></div>`;
@@ -448,6 +448,49 @@ function bindBlockEditor() {
   }));
 }
 
+function configurarPerspectiva(map: Map) {
+  const boton = document.querySelector<HTMLButtonElement>("#map-dimension")!;
+  const actualizar = () => {
+    const modo = map.getPitch() > 0 ? "2D" : "3D";
+    boton.textContent = modo;
+    boton.title = "Cambiar a vista " + modo;
+    boton.setAttribute("aria-label", boton.title);
+  };
+  actualizar();
+  map.on("pitchend", actualizar);
+  boton.onclick = () => {
+    const plano = map.getPitch() > 0;
+    map.easeTo({
+      pitch: plano ? 0 : 55,
+      bearing: plano ? 0 : map.getBearing(),
+      duration: 550,
+    });
+  };
+  map.once("load", () => {
+    const edificios = map.getStyle().layers.find(layer =>
+      layer.type === "fill" && layer["source-layer"] === "building"
+    );
+    if (edificios?.type !== "fill") return;
+    map.addLayer({
+      id: "edificios-3d",
+      type: "fill-extrusion",
+      source: edificios.source,
+      "source-layer": "building",
+      minzoom: 15,
+      layout: { visibility: map.getPitch() > 0 ? "visible" : "none" },
+      paint: {
+        "fill-extrusion-color": "#c4c8c5",
+        "fill-extrusion-height": ["to-number", ["get", "render_height"], 4],
+        "fill-extrusion-base": ["to-number", ["get", "render_min_height"], 0],
+        "fill-extrusion-opacity": 0.65,
+      },
+    });
+    map.on("pitchend", () => {
+      map.setLayoutProperty("edificios-3d", "visibility", map.getPitch() > 0 ? "visible" : "none");
+    });
+  });
+}
+
 function iniciarMapa(visibles: Territorio[]) {
   const limites = new LngLatBounds([GEO_BOUNDS.west,GEO_BOUNDS.south],[GEO_BOUNDS.east,GEO_BOUNDS.north]);
   mapa = new Map({
@@ -455,6 +498,8 @@ function iniciarMapa(visibles: Territorio[]) {
     style:"https://tiles.openfreemap.org/styles/positron",
     center:vistaMapa.centro,
     zoom:vistaMapa.zoom,
+    pitch:vistaMapa.pitch,
+    bearing:vistaMapa.bearing,
     minZoom:11,
     maxZoom:20,
     maxBounds:[[GEO_BOUNDS.west-.025,GEO_BOUNDS.south-.02],[GEO_BOUNDS.east+.025,GEO_BOUNDS.north+.02]],
@@ -465,7 +510,8 @@ function iniciarMapa(visibles: Territorio[]) {
     doubleClickZoom:true,
     cooperativeGestures:false,
   });
-  mapa.addControl(new NavigationControl({showCompass:false}),"bottom-right");
+  configurarPerspectiva(mapa);
+  mapa.addControl(new NavigationControl({showCompass:true,visualizePitch:true}),"bottom-right");
   controlUbicacion = new GeolocateControl({positionOptions:{enableHighAccuracy:true},trackUserLocation:true,showUserLocation:true,showAccuracyCircle:true});
   mapa.addControl(controlUbicacion,"bottom-right");
   const idsVisibles = new Set(visibles.map(t=>t.id));
@@ -549,7 +595,7 @@ function iniciarMapa(visibles: Territorio[]) {
       if(territorioEnUrl>=1&&territorioEnUrl<=96) setTimeout(()=>enfocarTerritorio(territorioEnUrl),180);
     }
   });
-  mapa.on("moveend",()=>{ if(mapa){const center=mapa.getCenter();vistaMapa={centro:[center.lng,center.lat],zoom:mapa.getZoom()};} });
+  mapa.on("moveend",()=>{ if(mapa){const center=mapa.getCenter();vistaMapa={centro:[center.lng,center.lat],zoom:mapa.getZoom(),pitch:mapa.getPitch(),bearing:mapa.getBearing()};} });
 }
 
 function modalRegistro() {
@@ -581,7 +627,7 @@ function modalAsignacion() {
       <input type="hidden" name="territorios" value="${idsSeleccionados.join(",")}">
       <label class="territory-search"><span aria-hidden="true">⌕</span><input id="territory-filter" type="search" inputmode="numeric" placeholder="Buscar un número" aria-label="Buscar territorio"></label>
       <div id="territory-options" class="territory-options" aria-label="Elegir territorios">${opcionesTerritorio}</div>
-    </div><small>Tocá cada número para agregarlo o quitarlo. No hay límite dentro de los 96 territorios.</small></div>
+    </div></div>
     <div id="assignment-blocks-field" class="form-field full"><div class="field-heading"><span class="field-label">Cuadras previstas</span><button type="button" id="select-all-assignment-blocks">Seleccionar todas</button></div><div id="assignment-block-options" class="assignment-block-options">${opcionesCuadra || '<p>Elegí territorios para ver sus cuadras.</p>'}</div><small>Al finalizar la salida podrás confirmar cuáles se completaron realmente.</small></div>
     <label>Encargado<input name="encargado" maxlength="55" value="${escaparHtml(edicion?.encargado ?? "")}" placeholder="Nombre corto o rol"></label>
     <label>Grupos<input name="grupo" maxlength="55" value="${escaparHtml(edicion?.grupo ?? "")}" placeholder="Ej.: Grupo 1, Grupo 2 o -"></label>
@@ -597,7 +643,7 @@ function modalFinalizarAsignacion() {
   const modalidades: Modalidad[] = ["Casa en casa","Revisitas","Exhibidores","Cartas","Telefonica","Informal"];
   return `<dialog id="complete-assignment-dialog" class="assignment-dialog complete-assignment-dialog"><form id="complete-assignment-form" method="dialog"><div class="modal-head"><div><span class="eyebrow">RESULTADOS GENERALES</span><h2>Finalizar salida</h2></div><button type="button" data-close="complete-assignment-dialog" aria-label="Cerrar">×</button></div>
     <div class="completion-summary"><div><span>${nombreDiaPrograma(asignacion.fecha)} · ${escaparHtml(asignacion.hora)}</span><strong>${escaparHtml(asignacion.puntoEncuentro || "Punto a confirmar")}</strong></div><b>Territorios ${escaparHtml(ids.join(" · "))}</b></div>
-    <p class="modal-copy">Cargá cantidades generales, sin nombres de publicadores. Este único registro actualizará todos los territorios de la salida sin duplicar el apoyo total.</p>
+    <p class="modal-copy">Solo cantidades, sin nombres. El apoyo se cuenta una vez por salida.</p>
     <div class="form-grid assignment-grid">
       <label>Fecha realizada<input required name="fecha" type="date" value="${escaparHtml(asignacion.fecha)}"></label>
       <label>Modalidad<select required name="modalidad">${modalidades.map((item)=>`<option ${item===modalidadSugerida?"selected":""}>${item}</option>`).join("")}</select></label>
@@ -635,7 +681,7 @@ function modalPrograma() {
   const puedeEditar = puedeEditarPrograma();
   return `<dialog id="program-dialog" class="program-dialog"><div class="program-shell">
     <div class="program-toolbar"><div class="program-week-nav"><button id="program-prev" aria-label="Semana anterior">←</button><span>Cambiar semana</span><button id="program-next" aria-label="Semana siguiente">→</button></div><div class="program-toolbar-actions">${puedeEditar ? '<button id="program-duplicate-week">Duplicar anterior</button><button id="program-new-assignment">+ Nueva salida</button>' : ""}<button id="share-program">Compartir</button><button id="image-program">Guardar imagen</button><button id="print-program" class="primary">Imprimir / PDF</button><button type="button" class="program-close" data-close="program-dialog" aria-label="Cerrar">×</button></div></div>
-    <p class="program-mobile-hint">Deslizá la tabla hacia los costados para verla completa.</p>
+    <p class="program-mobile-hint">Deslizá para ver más.</p>
     <div class="program-scroll"><table class="program-table"><colgroup><col class="col-day"><col class="col-time"><col class="col-meeting"><col class="col-territory"><col class="col-manager"><col class="col-groups"></colgroup><thead><tr class="program-title-row"><th colspan="6"><strong>Salidas al ministerio</strong><span>${rangoProgramaTexto(desde, hasta)}</span></th></tr><tr class="program-column-row"><th>Día</th><th>Hora</th><th>Lugar de encuentro</th><th>Territorio</th><th>Encargado</th><th>Grupos</th></tr></thead><tbody>${filas}</tbody></table></div>
   </div></dialog>`;
 }
@@ -687,7 +733,7 @@ function modalSolicitud() {
     <label>Modalidad<select name="modalidad">${(["Casa en casa","Revisitas","Exhibidores","Cartas","Telefonica","Informal"] as Modalidad[]).map((item)=>`<option>${item}</option>`).join("")}</select></label><label>Alias privado<input required name="aliasPrivado" maxlength="45" value="${escaparHtml(alias)}" placeholder="Tu nombre o alias"></label>
     <fieldset id="request-blocks" class="full request-blocks" disabled><legend>Elegí las cuadras</legend>${cuadras.map((item:any)=>`<label><input type="checkbox" name="cuadraId" value="${escaparHtml(item.properties.id)}" checked><span>C${item.properties.numero}</span></label>`).join("")}</fieldset>
     <label class="full">Nota privada<textarea name="observacion" maxlength="180" placeholder="Ej.: salimos el sábado por la mañana"></textarea></label>
-  </div>${firebaseConfigurado && !usuario ? '<p class="login-required">Para enviar el pedido compartido primero tenés que ingresar con Google.</p>' : ""}<div class="modal-actions"><button type="button" data-close="request-dialog">Cancelar</button><button type="submit">Enviar solicitud</button></div></form></dialog>`;
+  </div>${firebaseConfigurado && !usuario ? '<p class="login-required">Ingresá con Google para enviar el pedido.</p>' : ""}<div class="modal-actions"><button type="button" data-close="request-dialog">Cancelar</button><button type="submit">Enviar solicitud</button></div></form></dialog>`;
 }
 
 function textoPrograma() {
