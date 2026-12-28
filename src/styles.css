@@ -649,5 +649,12 @@ button:focus-visible,a:focus-visible,summary:focus-visible,.search:focus-within 
 .cartel-mapa.actual { z-index:2; font-size:16px; }
 .cartel-mapa:focus-visible { outline:3px solid #20231f; outline-offset:2px; }
 
-.creditos { margin:20px 4px 8px; font-size:14px; line-height:1.5; color:#5d625b; }
-.creditos a { color:#155541; }
+/* Salones: casita azul, distinta de las banderitas de las salidas */
+.salon-mapa { display:grid; place-items:center; width:44px; height:44px; padding:0; border:0; background:none; cursor:pointer; }
+.salon-mapa svg { width:36px; height:36px; padding:5px; box-sizing:border-box; border:3px solid #fff; border-radius:11px; background:#1746c7; box-shadow:0 2px 7px #0005; }
+.salon-mapa:focus-visible { outline:3px solid #20231f; border-radius:13px; }
+.ayuda-dibujo .salon-mapa { margin:auto; }
+.salon-ficha .maplibregl-popup-content { padding:14px 16px; border-radius:14px; font-family:inherit; font-size:16px; line-height:1.4; color:#20231f; }
+.salon-ficha strong { display:block; padding-right:22px; font-size:18px; color:#1746c7; }
+.salon-ficha a { display:grid; place-items:center; min-height:44px; margin-top:10px; border-radius:10px; background:#1746c7; color:#fff; font-weight:700; text-decoration:none; }
+.salon-ficha .maplibregl-popup-close-button { width:40px; height:40px; font-size:24px; }

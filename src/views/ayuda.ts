@@ -1,3 +1,5 @@
+import { casita } from "../data/salones";
+
 type Tema = { titulo: string; pasos: Array<{ texto: string; dibujo?: string }>; ir: { panel: string; texto: string } };
 
 const boton = (texto: string, clase = "") => `<span class="dibujo-boton ${clase}">${texto}</span>`;
@@ -19,6 +21,7 @@ const temas: Tema[] = [
       { texto: "Tocá <b>Salidas</b> en el menú. Vas a ver el día, la hora y el lugar de encuentro." },
       { texto: "Si no sabés llegar, tocá <b>Cómo llegar</b>. Se abre el mapa del teléfono.", dibujo: boton("Cómo llegar", "claro") },
       { texto: "En el <b>Mapa</b>, los territorios de esta semana están pintados y tienen una banderita con el día y la hora. Cada día tiene su color.", dibujo: mapaSalida },
+      { texto: "Las <b>casitas azules</b> del mapa son los salones. Tocá una para ver la dirección y cómo llegar.", dibujo: `<span class="salon-mapa">${casita}</span>` },
     ],
     ir: { panel: "planificacion", texto: "Ver las salidas" },
   },
@@ -45,13 +48,6 @@ const temas: Tema[] = [
   },
 ];
 
-/** Créditos que exige la licencia de las fotos de public/carga. */
-const fotos = [
-  ["Jardín Botánico", "Carrarafrancisco", "Jardín_Botánico_de_San_Francisco.jpg"],
-  ["Sociedad Rural", "Aguzanotti", "Sociedad_Rural_de_San_Francisco.jpg"],
-  ["Vista de San Francisco", "Tomás Baima", "Vista_de_San_Francisco.jpg"],
-];
-
 /** Guía para quienes usan poco la tecnología. Los textos entre negritas deben coincidir con los botones reales. */
 export function panelAyuda(abierto: number) {
   return `<div class="detail-head"><h2>Ayuda</h2></div>
@@ -61,6 +57,5 @@ export function panelAyuda(abierto: number) {
       <ol>${tema.pasos.map((paso) => `<li><p>${paso.texto}</p>${paso.dibujo ? `<div class="ayuda-dibujo" aria-hidden="true">${paso.dibujo}</div>` : ""}</li>`).join("")}</ol>
       <button class="walk-link" data-panel="${tema.ir.panel}">${tema.ir.texto}</button>
     </details>`).join("")}
-    <a class="walk-link secondary" href="https://www.jw.org/finder?wtlocale=S&amp;bible=40024014" target="_blank" rel="noopener noreferrer">Leer Mateo 24:14 en jw.org</a>
-    <p class="creditos">Fotos de la pantalla de carga: ${fotos.map(([titulo, autor, archivo]) => `<a href="https://commons.wikimedia.org/wiki/File:${encodeURIComponent(archivo)}" target="_blank" rel="noopener noreferrer">${titulo}</a>, de ${autor}`).join("; ")}. Wikimedia Commons, licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>. Se muestran recortadas y dos de ellas, aclaradas.</p>`;
+    <a class="walk-link secondary" href="https://www.jw.org/finder?wtlocale=S&amp;bible=40024014" target="_blank" rel="noopener noreferrer">Leer Mateo 24:14 en jw.org</a>`;
 }

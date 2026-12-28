@@ -1,5 +1,5 @@
 import { estadoDelPeriodo, resumenCuadras, participantes, salidasDelDia } from "./utils/recorrido";
-import { GeolocateControl, LngLatBounds, Map, Marker, NavigationControl, setWorkerUrl } from "maplibre-gl";
+import { GeolocateControl, LngLatBounds, Map, Marker, NavigationControl, Popup, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
@@ -32,6 +32,7 @@ import { agruparCercanos, colorDia, cuandoEs, idsDeSalida, proximasSalidas } fro
 import { cargando, iniciarCarga, pasoListo } from "./utils/carga";
 import { panelAyuda } from "./views/ayuda";
 import { correoValido, normalizarCorreo, panelPermitido, tienePermisoAdmin } from "./utils/permisos";
+import { casita, salones } from "./data/salones";
 import { desplazarDias, fechaIsoLocal, parsearTerritorios, rangoSemana } from "./utils/programa";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -43,6 +44,8 @@ const GEO_BOUNDS = {
   west: -62.1238658,
   east: -62.0938876,
 };
+/** Todos los territorios más el salón de San Francisco, que queda justo al este. */
+const VISTA_GENERAL: [[number, number], [number, number]] = [[GEO_BOUNDS.west, GEO_BOUNDS.south], [salones[0].lngLat[0], GEO_BOUNDS.north]];
 type Panel = "ayuda" | "propios" | "mas" | "mapa" | "estadisticas" | "planificacion" | "informe";
 type Estado = "Al dia" | "Atencion" | "Atrasado" | "Sin datos";
 
@@ -459,13 +462,17 @@ function panelTerritorio(territorio: Territorio, m: ReturnType<typeof metricasTe
 
 function horaCorta(hora: string) { return hora.replace(/^0(?=\d)/, ""); }
 
+function enlaceComoLlegar(lugar: string) {
+  const destino = encodeURIComponent(lugar);
+  return /iPhone|iPad/i.test(navigator.userAgent)
+    ? "https://maps.apple.com/?daddr=" + destino
+    : "https://www.google.com/maps/dir/?api=1&destination=" + destino;
+}
+
 function tarjetaSalida(a: Asignacion, conDia: boolean) {
   const esHoy = a.fecha === fechaIsoLocal(HOY);
   const punto = a.puntoEncuentro.trim();
-  const destino = encodeURIComponent(punto + ", San Francisco, Córdoba, Argentina");
-  const enlace = /iPhone|iPad/i.test(navigator.userAgent)
-    ? "https://maps.apple.com/?daddr=" + destino
-    : "https://www.google.com/maps/dir/?api=1&destination=" + destino;
+  const enlace = enlaceComoLlegar(punto + ", San Francisco, Córdoba, Argentina");
   const ids = [...territoriosAsignacion(a)].sort((x, y) => x - y);
   const [dia, fecha] = fechaLarga(a.fecha).split(", ");
   return `${conDia ? `<h3 class="salida-dia"><span>${dia}</span>${esHoy ? "<b>Hoy</b>" : ""}<time datetime="${a.fecha}">${fecha ?? ""}</time></h3>` : ""}
@@ -705,8 +712,9 @@ function iniciarMapa(visibles: Territorio[]) {
     zoom:14,
     minZoom:11,
     maxZoom:20,
-    maxBounds:[[GEO_BOUNDS.west-.025,GEO_BOUNDS.south-.02],[GEO_BOUNDS.east+.025,GEO_BOUNDS.north+.02]],
+    maxBounds:[[GEO_BOUNDS.west-.025,GEO_BOUNDS.south-.02],[GEO_BOUNDS.east+.055,GEO_BOUNDS.north+.02]],
     attributionControl:{compact:true},
+    locale:{"Popup.Close":"Cerrar"},
     dragPan:true,
     scrollZoom:true,
     touchZoomRotate:true,
@@ -733,6 +741,7 @@ function iniciarMapa(visibles: Territorio[]) {
       agregarEdificios(nuevo);
       crearPastilla(nuevo);
       crearCapas(nuevo);
+      ponerSalones(nuevo);
       capasListas=true;
       pasoListo("mapa");
       actualizarCapas();
@@ -866,8 +875,8 @@ function atenderPendientes() {
   if (!mapa || !capasListas || !mapa.getContainer().clientWidth) return;
   if (!mapaInicializado) {
     const mobile=window.innerWidth<=760;
-    mapa.fitBounds([[GEO_BOUNDS.west,GEO_BOUNDS.south],[GEO_BOUNDS.east,GEO_BOUNDS.north]],{duration:0,padding:panelActivo==="mapa"
-      ? (mobile?{top:90,right:35,bottom:210,left:35}:{top:85,right:75,bottom:115,left:285})
+    mapa.fitBounds(VISTA_GENERAL,{duration:0,padding:panelActivo==="mapa"
+      ? (mobile?{top:90,right:85,bottom:210,left:35}:{top:85,right:75,bottom:115,left:285})
       : 30});
     mapa.setZoom(mapa.getZoom()-.7);
     mapaInicializado=true;
@@ -930,6 +939,20 @@ function encuadrarSalida() {
   if (bounds.isEmpty()) return;
   const mobile=window.innerWidth<=760;
   mapa.fitBounds(bounds,{padding:mobile?{top:225,right:60,bottom:215,left:60}:{top:185,right:110,bottom:margenFicha(),left:285},pitch:INCLINACION,maxZoom:16,duration:720,essential:true});
+}
+
+function ponerSalones(map: Map) {
+  salones.forEach(({ nombre, direccion, lngLat }) => {
+    const boton = document.createElement("button");
+    boton.type = "button";
+    boton.className = "salon-mapa";
+    boton.innerHTML = casita;
+    const ficha = new Popup({ offset: 24, className: "salon-ficha", maxWidth: "270px" })
+      .setHTML(`<strong>${nombre}</strong>${direccion}<a href="${enlaceComoLlegar(`${lngLat[1]},${lngLat[0]}`)}" target="_blank" rel="noopener noreferrer">Cómo llegar</a>`);
+    new Marker({ element: boton }).setLngLat(lngLat).setPopup(ficha).addTo(map);
+    boton.addEventListener("click", () => map.easeTo({ center: lngLat }));
+    boton.setAttribute("aria-label", `${nombre}: ${direccion}`);
+  });
 }
 
 /** Cartelitos con día y hora sobre cada zona pintada. */
@@ -1544,7 +1567,7 @@ function bindEvents() {
   document.querySelectorAll<HTMLButtonElement>("[data-select]").forEach(b=>b.addEventListener("click",()=>{const id=Number(b.dataset.select);if(!esAdmin()){verEnMapa(id);return;}seleccionado=id;territorioElegido=true;panelActivo="estadisticas";render();}));
   document.querySelector<HTMLInputElement>("#search")?.addEventListener("input",e=>{busqueda=(e.target as HTMLInputElement).value.replace(/\D/g,"").slice(0,2);const input=e.target as HTMLInputElement;input.value=busqueda;const t=territorios.find(t=>String(t.id)===busqueda);if(t)enfocarTerritorio(t.id);});
   document.querySelector("#reset")?.addEventListener("click",()=>{categoriaActiva="Todas";busqueda="";render();});
-  document.querySelector("#fit-map")?.addEventListener("click",()=>{const mobile=window.innerWidth<=760;mapa?.fitBounds([[GEO_BOUNDS.west,GEO_BOUNDS.south],[GEO_BOUNDS.east,GEO_BOUNDS.north]],{pitch:0,bearing:0,padding:mobile?{top:85,right:30,bottom:tarjetaMinimizada?135:240,left:30}:{top:85,right:75,bottom:115,left:285}});if(mapa)mapa.setZoom(mapa.getZoom()-.7);});
+  document.querySelector("#fit-map")?.addEventListener("click",()=>{const mobile=window.innerWidth<=760;mapa?.fitBounds(VISTA_GENERAL,{pitch:0,bearing:0,padding:mobile?{top:85,right:85,bottom:tarjetaMinimizada?135:240,left:30}:{top:85,right:75,bottom:115,left:285}});if(mapa)mapa.setZoom(mapa.getZoom()-.7);});
   document.querySelector("#locate-me")?.addEventListener("click",()=>controlUbicacion?.trigger());
   document.querySelector("#campaign-map-toggle")?.addEventListener("click",()=>{modoCampana=!modoCampana;render();});
   document.querySelector("#data-status")?.addEventListener("click",()=>alert(estadoDatos.mensaje));
