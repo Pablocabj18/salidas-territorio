@@ -53,5 +53,6 @@ export function panelAyuda(abierto: number) {
       <summary><span>${tema.titulo}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
       <ol>${tema.pasos.map((paso) => `<li><p>${paso.texto}</p>${paso.dibujo ? `<div class="ayuda-dibujo" aria-hidden="true">${paso.dibujo}</div>` : ""}</li>`).join("")}</ol>
       <button class="walk-link" data-panel="${tema.ir.panel}">${tema.ir.texto}</button>
-    </details>`).join("")}`;
+    </details>`).join("")}
+    <a class="walk-link secondary" href="https://www.jw.org/finder?wtlocale=S&amp;bible=40024014" target="_blank" rel="noopener noreferrer">Leer Mateo 24:14 en jw.org</a>`;
 }

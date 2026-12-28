@@ -13,9 +13,43 @@
     <link rel="icon" href="%BASE_URL%app-icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="%BASE_URL%app-icon.svg" />
     <title>Territorios Oeste</title>
+    <style>
+      /* Va acá para verse antes de que descarguen los estilos y la aplicación. */
+      #carga { position:fixed; inset:0; z-index:2000; display:grid; place-content:center; justify-items:center; gap:10px; padding:24px; background:#f8f6f0; color:#20231f; font-family:Manrope,system-ui,sans-serif; text-align:center; transition:opacity .3s; }
+      #carga.lista { opacity:0; pointer-events:none; }
+      #carga .carga-dibujo { width:min(280px,76vw); height:auto; margin-bottom:10px; }
+      #carga strong { font-size:30px; line-height:1.1; letter-spacing:-.02em; }
+      #carga span { font-size:18px; color:#5d625b; }
+      #carga em { margin-top:6px; font-size:17px; font-style:normal; font-weight:700; color:#155541; }
+      #carga .carga-barra { width:220px; height:8px; margin-top:12px; border-radius:8px; background:#e2ddd3; overflow:hidden; }
+      #carga .carga-barra i { display:block; height:100%; border-radius:8px; background:#a72720; transform:scaleX(var(--avance,.1)); transform-origin:left; transition:transform .4s ease-out; }
+      #carga p { min-height:24px; margin:4px 0 0; font-size:16px; }
+      #carga .carga-demora { max-width:290px; line-height:1.45; opacity:0; animation:carga-demora .3s 12s forwards; }
+      @keyframes carga-demora { to { opacity:1; } }
+      @media (prefers-reduced-motion:reduce) { #carga,#carga .carga-barra i { transition:none; } }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="carga">
+      <!-- Dibujo propio: no usa material de jw.org. -->
+      <svg class="carga-dibujo" viewBox="0 0 280 160" aria-hidden="true" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="222" cy="34" r="16" fill="#f3c64b"/>
+        <path d="M18 146 V84 L52 56 L86 84 V146 Z" fill="#e9d9c3"/><path d="M10 88 L52 53 L94 88" fill="none" stroke="#a72720" stroke-width="8"/><rect x="30" y="94" width="16" height="16" rx="2" fill="#fff"/><path d="M57 146 V106 H75 V146 Z" fill="#155541"/>
+        <path d="M200 146 V90 L232 64 L264 90 V146 Z" fill="#dfe5da"/><path d="M193 94 L232 61 L271 94" fill="none" stroke="#155541" stroke-width="8"/><rect x="239" y="100" width="15" height="15" rx="2" fill="#fff"/><path d="M210 146 V110 H227 V146 Z" fill="#a72720"/>
+        <path d="M6 147 H274" stroke="#c9c2b4" stroke-width="5"/>
+        <g transform="translate(126 0)"><path d="M-14 122 Q0 132 14 122 L12 108 H-12 Z" fill="#a72720"/><path d="M-7 118 L-10 145 M6 118 L11 145" stroke="#2b2f2a" stroke-width="7"/><path d="M-13 122 L-11 88 Q0 78 11 88 L13 122 Z" fill="#a72720"/><circle cy="70" r="10.5" fill="#c98f68"/><path d="M-11 72 Q-13 57 0 57 Q13 57 11 72 L12 82 Q7 82 8 70 Q0 68 -5 63 Q-8 70 -11 72 Z" fill="#4a2f22"/></g>
+        <g transform="translate(160 0)"><path d="M-7 118 L-10 145 M6 118 L11 145" stroke="#2b2f2a" stroke-width="7"/><path d="M-13 122 L-11 88 Q0 78 11 88 L13 122 Z" fill="#2f5d86"/><circle cy="70" r="10.5" fill="#e0ac85"/><path d="M-10.500 69 Q-11 57 0 57 Q11 57 10.500 69 Q4 63 -4 64 Z" fill="#2b2421"/></g>
+        <path d="M170 92 L178 108" stroke="#2f5d86" stroke-width="7"/><rect x="171" y="110" width="20" height="15" rx="3" fill="#6b4630"/><path d="M176 110 Q181 103 186 110" fill="none" stroke="#6b4630" stroke-width="3"/>
+        <path d="M118 92 L108 104" stroke="#a72720" stroke-width="7"/><rect x="98" y="99" width="14" height="18" rx="2" fill="#20231f"/>
+      </svg>
+      <strong>Territorios</strong>
+      <span>Oeste · San Francisco</span>
+      <em>Mateo 24:14</em>
+      <div class="carga-barra" aria-hidden="true"><i></i></div>
+      <p id="carga-texto" role="status">Cargando…</p>
+      <p class="carga-demora">¿Tarda mucho? Revisá tu conexión y recargá la página.</p>
+    </div>
+    <div id="app" inert></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

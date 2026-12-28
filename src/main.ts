@@ -29,6 +29,7 @@ import { diasTranscurridos, diferenciaPorcentual, perteneceAlMes, promedio, terr
 import type { AlcanceSolicitud, Asignacion, Categoria, ConfiguracionOperacion, DatosAplicacion, EstadoCuadra, EstadoDatos, Modalidad, RegistroSalida, SolicitudTerritorio, Territorio, UsuarioSesion } from "./types/domain";
 import { modoDemo } from "./config/firebase";
 import { agruparCercanos, cuandoEs, idsDeSalida, proximasSalidas } from "./utils/proximas";
+import { cargando, iniciarCarga, pasoListo } from "./utils/carga";
 import { panelAyuda } from "./views/ayuda";
 import { correoValido, normalizarCorreo, panelPermitido, tienePermisoAdmin } from "./utils/permisos";
 import { desplazarDias, fechaIsoLocal, parsearTerritorios, rangoSemana } from "./utils/programa";
@@ -363,7 +364,7 @@ function elegirInicio() {
   inicioResuelto = true;
   if (panelActivo === "mapa" && salidasDelDia(datosAplicacion.asignaciones, fechaIsoLocal(HOY)).length) panelActivo = "planificacion";
 }
-["pointerdown", "keydown"].forEach((tipo) => window.addEventListener(tipo, () => { inicioResuelto = true; }, { once: true, capture: true }));
+["pointerdown", "keydown"].forEach((tipo) => window.addEventListener(tipo, () => { if (!cargando()) inicioResuelto = true; }, { capture: true }));
 
 function panelMapa(territorio: Territorio, m: ReturnType<typeof metricasTerritorio>) {
   return continuar() + fichaMapa(territorio, m);
@@ -699,6 +700,7 @@ function iniciarMapa(visibles: Territorio[]) {
       agregarEdificios(nuevo);
       crearCapas(nuevo);
       capasListas=true;
+      pasoListo("mapa");
       actualizarCapas();
       const iniciar = document.querySelector<HTMLButtonElement>("#route-start");
       if (iniciar) iniciar.disabled = !metricasTerritorio(territorios.find((t) => t.id === seleccionado)!).cuadrasTotal;
@@ -1641,7 +1643,8 @@ function bindEvents() {
   document.querySelector("#reset-coverage")?.addEventListener("click",async()=>{if(!confirm("La cobertura comenzará a contarse desde hoy. El historial no se borra. ¿Continuar?"))return;try{await guardarConfiguracion({id:"operacion",modoCobertura:"Manual",coberturaDesde:fechaIsoLocal(HOY),actualizadaEn:new Date().toISOString()});refrescarDatosLocales();render();}catch(error){mostrarError(error);}});
 }
 
+iniciarCarga();
 render();
-fetch(`${import.meta.env.BASE_URL}cuadras.geojson`).then((response)=>response.ok?response.json():null).then((data)=>{if(data){geometriasCuadras=data;renderDesdeDatos();retomarPedido();}}).catch((error)=>console.warn("No se pudieron cargar las cuadras",error));
-iniciarBackend((datos)=>{datosAplicacion=datos;elegirInicio();renderDesdeDatos();},(estado)=>{estadoDatos=estado;renderDesdeDatos();},(sesion)=>{usuario=sesion;renderDesdeDatos();retomarPedido();},mostrarError).catch(mostrarError);
+fetch(`${import.meta.env.BASE_URL}cuadras.geojson`).then((response)=>response.ok?response.json():null).then((data)=>{if(data){geometriasCuadras=data;renderDesdeDatos();retomarPedido();}}).catch((error)=>console.warn("No se pudieron cargar las cuadras",error)).finally(()=>pasoListo("cuadras"));
+iniciarBackend((datos)=>{datosAplicacion=datos;elegirInicio();renderDesdeDatos();if(datos.asignaciones.length)pasoListo("datos");},(estado)=>{estadoDatos=estado;renderDesdeDatos();if(estado.conectado)pasoListo("datos");},(sesion)=>{usuario=sesion;renderDesdeDatos();retomarPedido();},mostrarError).catch(mostrarError);
 if(import.meta.env.PROD&&"serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).then((registro)=>registro.update()).catch(()=>undefined));
