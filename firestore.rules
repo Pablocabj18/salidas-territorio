@@ -24,6 +24,12 @@ service cloud.firestore {
       return id is int && id >= 1 && id <= 96;
     }
 
+    // Un administrador puede apagar los pedidos desde la aplicación; sin configurar, están habilitados.
+    function pedidosHabilitados() {
+      return !exists(/databases/$(database)/documents/configuracion/visibilidad)
+        || get(/databases/$(database)/documents/configuracion/visibilidad).data.get('pedirTerritorio', true) != false;
+    }
+
     function ownsReservation(blockId) {
       return request.auth != null
         && exists(/databases/$(database)/documents/reservasPrivadas/$(blockId))
@@ -95,7 +101,8 @@ service cloud.firestore {
         && request.resource.data.estado == 'Pendiente'
         && validTerritory(request.resource.data.territorioId)
         && request.resource.data.cuadraIds is list
-        && request.resource.data.cuadraIds.size() > 0;
+        && request.resource.data.cuadraIds.size() > 0
+        && (pedidosHabilitados() || isAdmin());
       allow read: if isAdmin() || (request.auth != null && resource.data.solicitadoPorUid == request.auth.uid);
       allow update: if isAdmin() || (request.auth != null
         && resource.data.solicitadoPorUid == request.auth.uid

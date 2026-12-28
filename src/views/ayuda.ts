@@ -1,6 +1,9 @@
 import { casita } from "../data/salones";
+import type { OpcionVisible } from "../types/domain";
 
-type Tema = { titulo: string; pasos: Array<{ texto: string; dibujo?: string }>; ir: { panel: string; texto: string } };
+/** `si` evita explicar botones que un administrador ocultó. */
+type Condicion = OpcionVisible | "misTerritorios";
+type Tema = { titulo: string; si?: Condicion; pasos: Array<{ texto: string; dibujo?: string; si?: Condicion }>; ir: { panel: string; texto: string } };
 
 const boton = (texto: string, clase = "") => `<span class="dibujo-boton ${clase}">${texto}</span>`;
 
@@ -21,7 +24,7 @@ const temas: Tema[] = [
       { texto: "Tocá <b>Salidas</b> en el menú. Vas a ver el día, la hora y el lugar de encuentro." },
       { texto: "Si no sabés llegar, tocá <b>Cómo llegar</b>. Se abre el mapa del teléfono.", dibujo: boton("Cómo llegar", "claro") },
       { texto: "Para que el teléfono te la recuerde, tocá <b>Agregar al calendario</b>. Aparece en las salidas de los próximos días.", dibujo: boton("Agregar al calendario", "claro") },
-      { texto: "Para contarle a alguien, tocá <b>Mandar por WhatsApp</b> y elegí a quién.", dibujo: boton("Mandar por WhatsApp", "claro") },
+      { si: "mandarWhatsApp", texto: "Para contarle a alguien, tocá <b>Mandar por WhatsApp</b> y elegí a quién.", dibujo: boton("Mandar por WhatsApp", "claro") },
       { texto: "Si una salida se suspende o cambia, te lo avisamos al abrir la app. También lo vas a ver en <b>Salidas</b>." },
       { texto: "En el <b>Mapa</b>, los territorios de esta semana están pintados y tienen una banderita con el día y la hora. Cada día tiene su color.", dibujo: mapaSalida },
       { texto: "Las <b>casitas azules</b> del mapa son los salones. Tocá una para ver la dirección y cómo llegar.", dibujo: `<span class="salon-mapa">${casita}</span>` },
@@ -30,6 +33,7 @@ const temas: Tema[] = [
   },
   {
     titulo: "Pedir un territorio",
+    si: "pedirTerritorio",
     pasos: [
       { texto: "Tocá <b>Mapa</b> y después el territorio que querés. También podés escribir su número arriba." },
       { texto: "Tocá <b>Pedir territorio</b>. La primera vez te va a pedir que ingreses con tu cuenta de Google.", dibujo: boton("Pedir territorio") },
@@ -40,6 +44,7 @@ const temas: Tema[] = [
   },
   {
     titulo: "Marcar las cuadras",
+    si: "misTerritorios",
     pasos: [
       { texto: "Cuando te aprueben el territorio, entrá en <b>Mis territorios</b> y tocá el botón verde <b>Recorrer territorio</b>.", dibujo: boton("Recorrer territorio 36") },
       { texto: "Al terminar una cuadra, tocala en el mapa. Las azules faltan y las verdes ya están hechas.", dibujo: mapaCuadras },
@@ -52,12 +57,12 @@ const temas: Tema[] = [
 ];
 
 /** Guía para quienes usan poco la tecnología. Los textos entre negritas deben coincidir con los botones reales. */
-export function panelAyuda(abierto: number, instalar = "") {
+export function panelAyuda(abierto: number, instalar = "", visible: (condicion: Condicion) => boolean = () => true) {
   return `<div class="detail-head"><h2>Ayuda</h2></div>
     <p class="panel-help">Tocá lo que quieras hacer.</p>
-    ${temas.map((tema, i) => `<details class="ayuda-tema" name="ayuda" data-ayuda="${i}" ${i === abierto ? "open" : ""}>
+    ${temas.map((tema, i) => tema.si && !visible(tema.si) ? "" : `<details class="ayuda-tema" name="ayuda" data-ayuda="${i}" ${i === abierto ? "open" : ""}>
       <summary><span>${tema.titulo}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-      <ol>${tema.pasos.map((paso) => `<li><p>${paso.texto}</p>${paso.dibujo ? `<div class="ayuda-dibujo" aria-hidden="true">${paso.dibujo}</div>` : ""}</li>`).join("")}</ol>
+      <ol>${tema.pasos.filter((paso) => !paso.si || visible(paso.si)).map((paso) => `<li><p>${paso.texto}</p>${paso.dibujo ? `<div class="ayuda-dibujo" aria-hidden="true">${paso.dibujo}</div>` : ""}</li>`).join("")}</ol>
       <button class="walk-link" data-panel="${tema.ir.panel}">${tema.ir.texto}</button>
     </details>`).join("")}
     ${instalar}

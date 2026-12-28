@@ -26,7 +26,7 @@ import {
 } from "./services/backend";
 import { obtenerDatosLocales, restaurarDemo } from "./services/registros";
 import { diasTranscurridos, diferenciaPorcentual, perteneceAlMes, promedio, territoriosDeRegistro } from "./services/metricas";
-import type { AlcanceSolicitud, Asignacion, Categoria, ConfiguracionOperacion, DatosAplicacion, EstadoCuadra, EstadoDatos, Modalidad, RegistroSalida, SolicitudTerritorio, Territorio, UsuarioSesion } from "./types/domain";
+import type { AlcanceSolicitud, Asignacion, Categoria, ConfiguracionOperacion, DatosAplicacion, EstadoCuadra, EstadoDatos, Modalidad, OpcionVisible, RegistroSalida, SolicitudTerritorio, Territorio, UsuarioSesion } from "./types/domain";
 import { modoDemo } from "./config/firebase";
 import { agruparCercanos, colorDia, cuandoEs, idsDeSalida, proximasSalidas } from "./utils/proximas";
 import { cargando, iniciarCarga, pasoListo } from "./utils/carga";
@@ -35,6 +35,8 @@ import { archivoCalendario, enlaceGoogleCalendar } from "./utils/calendario";
 import { escucharInstalacion, instalarConBoton, modoInstalar } from "./utils/instalar";
 import { sugerirTerritorios } from "./utils/sugerencias";
 import { pasosInstalar, tarjetaInstalar } from "./views/instalar";
+import { salidasSinRegistrar, textoRecordatorio } from "./utils/sinRegistrar";
+import { conOpcion, esVisible, opcionesVisibles } from "./utils/visibilidad";
 import { panelAyuda } from "./views/ayuda";
 import { correoValido, normalizarCorreo, panelPermitido, tienePermisoAdmin } from "./utils/permisos";
 import { casita, salones } from "./data/salones";
@@ -174,11 +176,22 @@ function registrosDe(id: number) { return datosAplicacion.registros.filter((r) =
 function enMes(registro: RegistroSalida, desplazamiento = 0) { return perteneceAlMes(registro, HOY, desplazamiento); }
 
 function configuracionCobertura(): ConfiguracionOperacion {
-  return datosAplicacion.configuracion.find((item) => item.id === "operacion") ?? {
+  return datosAplicacion.configuracion.find((item): item is ConfiguracionOperacion => item.id === "operacion") ?? {
     id: "operacion",
     modoCobertura: "Manual",
     coberturaDesde: "2000-01-01",
   };
+}
+
+/** Los administradores ven siempre todo; las opciones se aplican a los demás. */
+function visible(opcion: OpcionVisible) {
+  return esAdmin() || esVisible(datosAplicacion.configuracion, opcion);
+}
+
+/** Aunque los pedidos estén apagados, quien tiene un territorio o una respuesta pendiente conserva su sección. */
+function veMisTerritorios() {
+  return visible("pedirTerritorio") || respuestasSinVer().length > 0 || datosAplicacion.solicitudes.some((s) =>
+    (!firebaseConfigurado || s.solicitadoPorUid === usuario?.uid) && (s.estado === "Pendiente" || (s.estado === "Aprobada" && s.hasta >= fechaIsoLocal(HOY))));
 }
 
 function inicioCobertura() {
@@ -258,6 +271,8 @@ function render() {
   if (recorrido) { actualizarRecorrido(); return; }
   const admin = esAdmin();
   panelActivo = panelPermitido(panelActivo, admin);
+  // Si justo está leyendo la respuesta, la sección se cierra recién al salir.
+  const conPropios = panelActivo === "propios" || veMisTerritorios();
   if (!admin) { categoriaActiva = "Todas"; modoCampana = false; }
   document.body.classList.toggle("vista-simple", !admin);
   if (panelActivo === "propios") marcarRespuestasVistas();
@@ -274,7 +289,7 @@ function render() {
     <header class="topbar">
       <a class="brand" href="#" aria-label="Territorios Oeste, San Francisco"><span class="brand-mark">${icono("mapa")}</span><span class="brand-text"><strong>Territorios</strong><small>Oeste · San Francisco</small></span></a>
       <nav class="main-nav" aria-label="Secciones">
-        ${navButton("mapa", "Mapa")}${navButton("planificacion", "Salidas")}${navButton("propios", "Mis territorios", respuestasSinVer().length)}${admin ? navButton("mas", "Administrar", datosAplicacion.solicitudes.filter((s) => s.estado === "Pendiente").length) : navButton("ayuda", "Ayuda")}
+        ${navButton("mapa", "Mapa")}${navButton("planificacion", "Salidas", sinRegistrar().length)}${conPropios ? navButton("propios", "Mis territorios", respuestasSinVer().length) : ""}${admin ? navButton("mas", "Administrar", datosAplicacion.solicitudes.filter((s) => s.estado === "Pendiente").length) : navButton("ayuda", "Ayuda")}
       </nav>
       <div class="header-actions">
         ${admin || (estadoDatos.modo === "firebase" && !estadoDatos.conectado) ? `<button id="data-status" class="sync-pill ${estadoDatos.conectado ? "online" : "offline"}" title="${estadoDatos.mensaje}"><i></i>${estadoDatos.modo === "firebase" ? (estadoDatos.conectado ? "Sincronizado" : "Sin conexión") : firebaseConfigurado ? "Conectando" : "Demo local"}</button>` : ""}
@@ -312,7 +327,7 @@ function render() {
           <div class="map-footer"><span><i class="pulse"></i> ${filtrados.length} territorios visibles</span><span>Cartografía © OpenStreetMap · límites: KML del 28/09/2026</span></div>
         </div>
       </section>
-      <aside class="detail-panel">${panelActivo === "mapa" ? panelMapa(actual, metrica) : panelActivo === "estadisticas" ? panelTerritorio(actual, metrica) : panelActivo === "planificacion" ? panelPlanificacion() : panelActivo === "propios" ? panelPropios() : panelActivo === "ayuda" ? panelAyuda(ayudaAbierta, modoInstalar() === "no" ? "" : tarjetaInstalar(false)) : panelActivo === "mas" ? panelMas() : panelInforme(global)}</aside>
+      <aside class="detail-panel">${panelActivo === "mapa" ? panelMapa(actual, metrica) : panelActivo === "estadisticas" ? panelTerritorio(actual, metrica) : panelActivo === "planificacion" ? panelPlanificacion() : panelActivo === "propios" ? panelPropios() : panelActivo === "ayuda" ? panelAyuda(ayudaAbierta, modoInstalar() === "no" ? "" : tarjetaInstalar(false), (condicion) => condicion === "misTerritorios" ? veMisTerritorios() : visible(condicion)) : panelActivo === "mas" ? panelMas() : panelInforme(global)}</aside>
     </main>
     <dialog id="route-summary"><div class="route-result"><h2></h2><p></p><small>Avance del período · Los cambios ya se guardaron.</small>
     <button id="route-done" class="walk-link">Finalizar recorrido</button>
@@ -340,7 +355,7 @@ function icono(nombre: "ayuda"|"propios"|"mas"|"mapa"|"estadisticas"|"planificac
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[nombre]}</svg>`;
 }
-function navButton(panel: Panel, texto: string, avisos = 0) { return `<button data-panel="${panel}" class="nav-button ${panelActivo === panel || (panel === "mas" && ["informe","estadisticas","ayuda"].includes(panelActivo)) ? "active" : ""}">${icono(panel)}<span>${texto}</span>${avisos ? `<b class="nav-aviso" aria-label="${avisos} sin ver">${avisos}</b>` : ""}</button>`; }
+function navButton(panel: Panel, texto: string, avisos = 0) { return `<button data-panel="${panel}" class="nav-button ${panelActivo === panel || (panel === "mas" && ["informe","estadisticas","ayuda"].includes(panelActivo)) ? "active" : ""}">${icono(panel)}<span>${texto}</span>${avisos ? `<b class="nav-aviso" aria-label="${avisos} ${panel === "planificacion" ? "sin anotar" : "sin ver"}">${avisos}</b>` : ""}</button>`; }
 
 function claveRespuestas() { return "territorios:respuestas-vistas:" + (usuario?.uid ?? "visitante"); }
 
@@ -538,8 +553,8 @@ function fichaMapa(territorio: Territorio, m: ReturnType<typeof metricasTerritor
     <button id="toggle-selection-card" class="selection-toggle" aria-label="${tarjetaMinimizada ? "Expandir" : "Minimizar"} ficha"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
     <div class="selection-color" style="--selection:${colorCategoria[territorio.categoria]}"></div>
     <div class="selection-main"><h2>Territorio ${territorio.id}</h2>${salidas.length ? `<p class="ficha-salidas">${salidas.map((a) => `<b style="--dia:${colorDia(a.fecha)}">${nombreDiaPrograma(a.fecha)} · ${escaparHtml(horaCorta(a.hora))}</b>`).join("")}</p>` : ""}${admin ? `<p><i class="status-dot ${estadoClase}"></i>${m.estado}${m.ultima ? ` · hace ${diasDesde(m.ultima.fecha)} días` : " · sin registros"}</p>` : ""}${m.cuadrasTotal ? `<small class="block-summary">${textoCuadras(m, reservadas)}</small><div class="block-legend"><span><i class="pending"></i>Pendiente</span><span><i class="progress"></i>En curso</span><span><i class="reserved"></i>Reservada</span><span><i class="complete"></i>Completa</span></div>` : ""}</div>
-    <div class="selection-buttons"><button id="share-territory" class="share-action" aria-label="Compartir territorio">${icono("compartir")}<span>Compartir</span></button>${modoCampana && campana ? `<button id="toggle-campaign-complete" class="campaign-complete ${completado ? "done" : ""}">${completado ? "✓ Completado" : "Marcar completo"}</button>` : ""}${propio && !admin ? "" : enEspera && !admin ? '<button data-panel-ficha="propios" class="request-action">Pedido enviado</button>' : `<button id="request-territory" class="request-action ${admin ? "" : "principal"}">Pedir territorio</button>`}${admin ? '<button id="view-stats" class="selection-action">Estadísticas <span>→</span></button>' : ""}</div>
-    <button id="route-start" class="route-start ${admin || propio ? "" : "secondary"}" ${m.cuadrasTotal && capasListas ? "" : "disabled"}>${admin || propio ? "Iniciar recorrido" : "Ver recorrido"}</button>
+    <div class="selection-buttons"><button id="share-territory" class="share-action" aria-label="Compartir territorio">${icono("compartir")}<span>Compartir</span></button>${modoCampana && campana ? `<button id="toggle-campaign-complete" class="campaign-complete ${completado ? "done" : ""}">${completado ? "✓ Completado" : "Marcar completo"}</button>` : ""}${propio && !admin ? "" : enEspera && !admin ? '<button data-panel-ficha="propios" class="request-action">Pedido enviado</button>' : !visible("pedirTerritorio") ? "" : `<button id="request-territory" class="request-action ${admin ? "" : "principal"}">Pedir territorio</button>`}${admin ? '<button id="view-stats" class="selection-action">Estadísticas <span>→</span></button>' : ""}</div>
+    ${propio || visible("verRecorrido") ? `<button id="route-start" class="route-start ${admin || propio ? "" : "secondary"}" ${m.cuadrasTotal && capasListas ? "" : "disabled"}>${admin || propio ? "Iniciar recorrido" : "Ver recorrido"}</button>` : ""}
   </div>`;
 }
 
@@ -634,8 +649,37 @@ function tarjetaSalida(a: Asignacion, conDia: boolean) {
     <div class="salida-acciones">${territoriosAsignacion(a).map(id => esHoy && !a.suspendida ? `<button data-walk="${id}">Recorrer territorio ${id}</button>` : "").join("")}${!esHoy && salidasDelMapa().some((s) => s.id === a.id) ? `<button data-ver-salida="${escaparHtml(a.id)}">Ver en el mapa</button>` : ""}
     ${punto && !a.suspendida ? `<a href="${enlace}" target="_blank" rel="noopener noreferrer">Cómo llegar</a>` : ""}
     ${a.tipo !== "Sin salida" && !esHoy && !a.suspendida ? `<button data-calendario="${escaparHtml(a.id)}">Agregar al calendario</button>` : ""}
-    ${a.tipo === "Sin salida" ? "" : botonWhatsApp(a) + (esAdmin() ? `<button class="avisar" data-aviso="${escaparHtml(a.id)}">${tieneAviso(a) ? "Cambiar el aviso" : "Avisar un cambio"}</button>` : "")}</div>
+    ${a.tipo === "Sin salida" ? "" : (visible("mandarWhatsApp") ? botonWhatsApp(a) : "") + (esAdmin() ? `<button class="avisar" data-aviso="${escaparHtml(a.id)}">${tieneAviso(a) ? "Cambiar el aviso" : "Avisar un cambio"}</button>` : "")}</div>
   </article>`;
+}
+
+let volverAlPrograma = false;
+
+/** Solo administradores: son quienes pueden anotar los resultados. */
+function sinRegistrar() {
+  return esAdmin() ? salidasSinRegistrar(datosAplicacion.asignaciones, new Date()) : [];
+}
+
+function recordatorioRegistro() {
+  const faltan = sinRegistrar();
+  if (!faltan.length) return "";
+  return `<section class="sin-registrar"><h3>${faltan.length === 1 ? "Falta anotar una salida" : `Falta anotar ${faltan.length} salidas`}</h3>
+    ${faltan.map((a) => `<article><strong>${fechaLarga(a.fecha)} · ${escaparHtml(horaCorta(a.hora))}</strong>
+      <p>${territoriosAsignacion(a).length === 1 ? "Territorio" : "Territorios"} ${[...territoriosAsignacion(a)].sort((x, y) => x - y).join(", ")}${a.encargado ? ` · Encargado: ${escaparHtml(a.encargado)}` : ""}</p>
+      <button class="walk-link" data-complete-assignment="${escaparHtml(a.id)}">Anotar qué se trabajó</button>
+      <a class="whatsapp" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text=${escaparHtml(encodeURIComponent(textoRecordatorio(a)))}">Preguntar por WhatsApp</a>
+      <button class="walk-link secondary" data-no-se-hizo="${escaparHtml(a.id)}">No se hizo</button></article>`).join("")}</section>`;
+}
+
+async function marcarNoSeHizo(id: string) {
+  const salida = datosAplicacion.asignaciones.find((a) => a.id === id);
+  if (!salida || !confirm("¿Seguro que esta salida no se hizo? Va a quedar como suspendida en la planilla.")) return;
+  try {
+    const guardada = await actualizarAsignacion(conAviso(salida, true, ""));
+    datosAplicacion.asignaciones = datosAplicacion.asignaciones.map((a) => a.id === id ? guardada : a);
+    refrescarDatosLocales();
+    render();
+  } catch (error) { mostrarError(error); }
 }
 
 function panelPlanificacion() {
@@ -643,7 +687,8 @@ function panelPlanificacion() {
   const proximas = [...datosAplicacion.asignaciones].filter((item) => item.estado === "Programada" && item.fecha > fechaIsoLocal(HOY)).sort((a,b) => `${a.fecha}${a.hora}`.localeCompare(`${b.fecha}${b.hora}`)).slice(0,4);
   const finalizadas = [...datosAplicacion.asignaciones].filter((item) => item.estado === "Completada").sort((a,b) => (b.completadaEn??b.fecha).localeCompare(a.completadaEn??a.fecha)).slice(0,3);
   const puedeEditar = esAdmin();
-  return `<div class="detail-head"><div><h2>Salidas</h2></div><button id="open-program" class="print-button">Ver la semana</button></div>
+  return `<div class="detail-head"><div><h2>Salidas</h2></div>${visible("verSemana") ? '<button id="open-program" class="print-button">Ver la semana</button>' : ""}</div>
+    ${recordatorioRegistro()}
     ${hoy.length ? hoy.map((a, i) => tarjetaSalida(a, i === 0)).join("") : '<p class="empty">Hoy no hay salidas programadas.</p>'}
     <div class="section-title"><span>Próximas salidas</span>${puedeEditar ? '<button id="new-assignment">+ Nueva salida</button>' : ""}</div>
     <div class="assignment-list">${proximas.map((a, i) => tarjetaSalida(a, a.fecha !== proximas[i - 1]?.fecha)).join("") || '<p class="empty">Todavía no hay próximas salidas cargadas.</p>'}</div>
@@ -682,6 +727,7 @@ function panelMas() {
   return `<div class="detail-head"><h2>Administrar</h2></div>
     <h3 class="group-label">Pedidos de territorio</h3>
     <div class="request-list">${datosAplicacion.solicitudes.filter(s=>["Pendiente","Aprobada"].includes(s.estado)).sort((a,b)=>b.estado.localeCompare(a.estado)).map(tarjetaSolicitud).join("") || '<p class="empty">No hay pedidos activos.</p>'}</div>
+    ${puedeEditar ? panelVisibilidad() : ""}
     <h3 class="group-label">Informes</h3>
     <div class="more-list"><button data-panel="estadisticas">Estadísticas · T${seleccionado} →</button>
     <button data-panel="informe">Informe mensual →</button>
@@ -694,6 +740,28 @@ function panelMas() {
       <button id="new-record-inline">Registrar salida →</button></div>
 ` : ""}
     ${esPrincipal() ? listaAdministradores() : ""}`;
+}
+
+function panelVisibilidad() {
+  return `<h3 class="group-label">Qué ven los demás</h3>
+    <p class="panel-help">Elegí qué aparece para quienes no son administradores. Vos seguís viendo todo.</p>
+    <div class="opciones-visibles">${opcionesVisibles.map(({ id, titulo, detalle }) => {
+      const activa = esVisible(datosAplicacion.configuracion, id);
+      return `<button type="button" role="switch" aria-checked="${activa}" aria-describedby="detalle-${id}" data-visibilidad="${id}"><span><strong>${titulo}</strong><small id="detalle-${id}">${detalle}</small></span><b aria-hidden="true">${activa ? "Se ve" : "Oculto"}</b></button>`;
+    }).join("")}</div>`;
+}
+
+async function cambiarVisibilidad(boton: HTMLButtonElement) {
+  const opcion = boton.dataset.visibilidad as OpcionVisible;
+  document.querySelectorAll<HTMLButtonElement>("[data-visibilidad]").forEach((otro) => { otro.disabled = true; });
+  try {
+    const nueva = conOpcion(datosAplicacion.configuracion, opcion, !esVisible(datosAplicacion.configuracion, opcion));
+    await guardarConfiguracion(nueva);
+    datosAplicacion.configuracion = [...datosAplicacion.configuracion.filter((item) => item.id !== "visibilidad"), nueva];
+    refrescarDatosLocales();
+  } catch (error) { mostrarError(error); }
+  render();
+  document.querySelector<HTMLButtonElement>(`[data-visibilidad="${opcion}"]`)?.focus();
 }
 
 function listaAdministradores() {
@@ -1205,7 +1273,7 @@ function modalFinalizarAsignacion() {
     <div class="completion-summary"><div><span>${nombreDiaPrograma(asignacion.fecha)} · ${escaparHtml(asignacion.hora)}</span><strong>${escaparHtml(asignacion.puntoEncuentro || "Punto a confirmar")}</strong></div><b>Territorios ${escaparHtml(ids.join(" · "))}</b></div>
     <p class="modal-copy">Solo cantidades, sin nombres. El apoyo se cuenta una vez por salida.</p>
     <div class="form-grid assignment-grid">
-      <label>Fecha realizada<input required name="fecha" type="date" value="${fechaIsoLocal(HOY)}"></label>
+      <label>Fecha realizada<input required name="fecha" type="date" value="${asignacion.fecha < fechaIsoLocal(HOY) ? asignacion.fecha : fechaIsoLocal(HOY)}"></label>
       <label>Modalidad<select required name="modalidad">${modalidades.map((item)=>`<option ${item===modalidadSugerida?"selected":""}>${item}</option>`).join("")}</select></label>
       <label>Participantes (opcional)<input name="hermanos" placeholder="Sin informar" type="number" min="1" max="99" inputmode="numeric"></label>
       ${cuadras.length ? `<fieldset class="full completion-blocks"><legend>Cuadras completadas</legend><p>Marcá solo las que se completaron en esta salida.</p><div>${cuadras.map((id)=>`<label><input type="checkbox" name="cuadraId" value="${escaparHtml(id)}" ${datosAplicacion.progresoCuadras.some(p=>p.id===id && p.estado==="Completada" && p.fecha===asignacion.fecha) ? "checked" : ""}><span>${escaparHtml(id.replace("-C"," · C"))}</span></label>`).join("")}</div></fieldset>` : ""}
@@ -1672,6 +1740,7 @@ function bindSolicitud() {
 const CLAVE_PEDIDO = "territorios:pedido-pendiente";
 /** Si falta ingresar, recuerda el territorio para seguir con el pedido al volver de Google. */
 async function pedirTerritorio() {
+  if (!visible("pedirTerritorio")) return;
   if (!firebaseConfigurado || usuario) { document.querySelector<HTMLDialogElement>("#request-dialog")?.showModal(); return; }
   sessionStorage.setItem(CLAVE_PEDIDO, String(seleccionado));
   try { await accederConGoogle(); }
@@ -1682,6 +1751,7 @@ function retomarPedido() {
   const id = Number(sessionStorage.getItem(CLAVE_PEDIDO));
   if (!id || !usuario || !geometriasCuadras || recorrido) return;
   sessionStorage.removeItem(CLAVE_PEDIDO);
+  if (!visible("pedirTerritorio")) return;
   seleccionado = id;
   territorioElegido = true;
   render();
@@ -1740,6 +1810,8 @@ function bindEvents() {
   ["#close-dialog","#cancel-dialog"].forEach(id=>document.querySelector(id)?.addEventListener("click",()=>dialog?.close()));
   document.querySelectorAll<HTMLButtonElement>("[data-aviso]").forEach((boton)=>boton.addEventListener("click",()=>abrirAviso(boton.dataset.aviso!)));
   document.querySelectorAll<HTMLButtonElement>("[data-calendario]").forEach((boton)=>boton.addEventListener("click",()=>agregarAlCalendario(boton.dataset.calendario!)));
+  document.querySelectorAll<HTMLButtonElement>("[data-no-se-hizo]").forEach((boton)=>boton.addEventListener("click",()=>void marcarNoSeHizo(boton.dataset.noSeHizo!)));
+  document.querySelectorAll<HTMLButtonElement>("[data-visibilidad]").forEach((boton)=>boton.addEventListener("click",()=>void cambiarVisibilidad(boton)));
   document.querySelector("[data-instalar]")?.addEventListener("click",()=>void instalar());
   document.querySelector("[data-no-instalar]")?.addEventListener("click",(evento)=>{localStorage.setItem(CLAVE_NO_INSTALAR,"1");(evento.target as HTMLElement).closest(".instalar")?.remove();});
   document.querySelector("#new-assignment")?.addEventListener("click",()=>{asignacionEditandoId=null;render();document.querySelector<HTMLDialogElement>("#assignment-dialog")?.showModal();});
@@ -1809,7 +1881,7 @@ function bindEvents() {
   tipoAsignacionSelect?.addEventListener("change",actualizarCamposAsignacion);
   actualizarCamposAsignacion();
   document.querySelectorAll<HTMLButtonElement>("[data-edit-assignment]").forEach((boton)=>boton.addEventListener("click",()=>{asignacionEditandoId=boton.dataset.editAssignment??null;render();document.querySelector<HTMLDialogElement>("#assignment-dialog")?.showModal();}));
-  document.querySelectorAll<HTMLButtonElement>("[data-complete-assignment]").forEach((boton)=>boton.addEventListener("click",()=>{asignacionFinalizandoId=boton.dataset.completeAssignment??null;render();document.querySelector<HTMLDialogElement>("#complete-assignment-dialog")?.showModal();}));
+  document.querySelectorAll<HTMLButtonElement>("[data-complete-assignment]").forEach((boton)=>boton.addEventListener("click",()=>{asignacionFinalizandoId=boton.dataset.completeAssignment??null;volverAlPrograma=Boolean(boton.closest("#program-dialog"));render();document.querySelector<HTMLDialogElement>("#complete-assignment-dialog")?.showModal();}));
   document.querySelector(".completion-blocks")?.addEventListener("change",()=>{const todas=[...document.querySelectorAll<HTMLInputElement>(".completion-blocks input[name=cuadraId]")];const completas=todas.filter((input)=>input.checked).length;const cobertura=document.querySelector<HTMLInputElement>("#complete-assignment-form [name=cobertura]");if(cobertura&&todas.length)cobertura.value=String(Math.round(completas/todas.length*100));});
   document.querySelectorAll<HTMLButtonElement>("[data-delete-assignment]").forEach((boton)=>boton.addEventListener("click",async()=>{const id=boton.dataset.deleteAssignment;if(!id||!confirm("¿Eliminar esta salida del programa? Esta acción no se puede deshacer."))return;boton.disabled=true;try{await eliminarAsignacion(id);datosAplicacion.asignaciones=datosAplicacion.asignaciones.filter((item)=>item.id!==id);refrescarDatosLocales();render();document.querySelector<HTMLDialogElement>("#program-dialog")?.showModal();}catch(error){mostrarError(error);boton.disabled=false;}}));
   document.querySelectorAll<HTMLButtonElement>("[data-request-approve]").forEach((boton)=>boton.addEventListener("click",async()=>{try{await resolverSolicitud(boton.dataset.requestApprove!,"Aprobada");refrescarDatosLocales();render();}catch(error){mostrarError(error);}}));
@@ -1862,7 +1934,7 @@ function bindEvents() {
       form.closest("dialog")?.close();
       refrescarDatosLocales();
       render();
-      document.querySelector<HTMLDialogElement>("#program-dialog")?.showModal();
+      if(volverAlPrograma)document.querySelector<HTMLDialogElement>("#program-dialog")?.showModal();
     }catch(error){mostrarError(error);if(submit)submit.disabled=false;}
   });
   document.querySelector<HTMLFormElement>("#campaign-form")?.addEventListener("submit",async e=>{e.preventDefault();const form=e.currentTarget as HTMLFormElement;const data=new FormData(form);const desde=String(data.get("desde"));const hasta=String(data.get("hasta"));if(hasta<desde)return alert("La fecha de finalización debe ser posterior al inicio.");try{await guardarCampana({nombre:String(data.get("nombre")),desde,hasta,territorioIds:Array.from({length:96},(_,i)=>i+1),completados:[],activa:true});if(configuracionCobertura().modoCobertura==="Campaña")await guardarConfiguracion({id:"operacion",modoCobertura:"Campaña",coberturaDesde:desde,actualizadaEn:new Date().toISOString()});form.closest("dialog")?.close();modoCampana=true;refrescarDatosLocales();render();}catch(error){mostrarError(error);}});

@@ -1,5 +1,5 @@
 import { asignacionesDemo, campanasDemo, registrosDemo } from "../data/demo";
-import type { AdministradorCorreo, Asignacion, Campana, ConfiguracionOperacion, DatosAplicacion, ProgresoCuadra, RegistroSalida, ReservaTerritorial, SolicitudTerritorio } from "../types/domain";
+import type { AdministradorCorreo, Asignacion, Campana, DatosAplicacion, ProgresoCuadra, RegistroSalida, ReservaTerritorial, SolicitudTerritorio } from "../types/domain";
 
 const STORAGE_KEY = "sf-territorios-datos-v3";
 
@@ -154,9 +154,9 @@ export function cerrarSolicitudLocal(id: string, estado: "Completada" | "Cancela
   guardarDatosLocales(datos);
 }
 
-export function guardarConfiguracionLocal(configuracion: ConfiguracionOperacion) {
+export function guardarConfiguracionLocal(configuracion: DatosAplicacion["configuracion"][number]) {
   const datos = obtenerDatosLocales();
-  datos.configuracion = [configuracion];
+  datos.configuracion = [...datos.configuracion.filter((item) => item.id !== configuracion.id), configuracion];
   guardarDatosLocales(datos);
 }
 

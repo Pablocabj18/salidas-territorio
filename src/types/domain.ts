@@ -148,6 +148,13 @@ export interface ConfiguracionOperacion {
   actualizadaEn?: string;
 }
 
+export type OpcionVisible = "pedirTerritorio" | "verRecorrido" | "verSemana" | "mandarWhatsApp";
+
+/** Lo que un administrador decide mostrar a los demás. Sin valor, se muestra. */
+export interface VisibilidadPublica extends Partial<Record<OpcionVisible, boolean>> {
+  id: "visibilidad";
+}
+
 export interface EstadoDatos {
   modo: "local" | "firebase";
   conectado: boolean;
@@ -162,6 +169,6 @@ export interface DatosAplicacion {
   progresoCuadras: ProgresoCuadra[];
   solicitudes: SolicitudTerritorio[];
   reservas: ReservaTerritorial[];
-  configuracion: ConfiguracionOperacion[];
+  configuracion: Array<ConfiguracionOperacion | VisibilidadPublica>;
   administradores: AdministradorCorreo[];
 }

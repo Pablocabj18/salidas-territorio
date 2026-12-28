@@ -3,7 +3,7 @@ import { validarVersion } from "../utils/recorrido";
 import type { Auth } from "firebase/auth";
 import type { Firestore, Unsubscribe } from "firebase/firestore";
 import firebaseConfig, { firebaseConfigurado } from "../config/firebase";
-import type { AdministradorCorreo, Asignacion, Campana, ConfiguracionOperacion, DatosAplicacion, EstadoCuadra, EstadoDatos, ProgresoCuadra, RegistroSalida, ReservaTerritorial, SolicitudTerritorio, UsuarioSesion } from "../types/domain";
+import type { AdministradorCorreo, Asignacion, Campana, DatosAplicacion, EstadoCuadra, EstadoDatos, ProgresoCuadra, RegistroSalida, ReservaTerritorial, SolicitudTerritorio, UsuarioSesion } from "../types/domain";
 import { preferirRedireccionAuth } from "../utils/auth";
 import { normalizarCorreo } from "../utils/permisos";
 import {
@@ -93,7 +93,7 @@ export async function iniciarBackend(observar: Observador, observarEstado: Obser
   escuchar<Asignacion>("asignaciones", "asignaciones");
   escuchar<ProgresoCuadra>("progresoCuadras", "progresoCuadras");
   escuchar<ReservaTerritorial>("reservas", "reservas");
-  escuchar<ConfiguracionOperacion>("configuracion", "configuracion");
+  escuchar<DatosAplicacion["configuracion"][number]>("configuracion", "configuracion");
 
   // Las reglas solo dejan leer registros y campañas a los administradores: se piden después de verificar el rol.
   const subsAdmin: Unsubscribe[] = [];
@@ -388,11 +388,11 @@ export async function cerrarSolicitud(id:string,estado:"Completada"|"Cancelada")
   });
 }
 
-export async function guardarConfiguracion(configuracion:ConfiguracionOperacion){
+export async function guardarConfiguracion(configuracion:DatosAplicacion["configuracion"][number]){
   if(!firebaseConfigurado)return guardarConfiguracionLocal(configuracion);
   const firestore=exigirAdmin();
   if(!firestoreSdk)throw new Error("La sincronización todavía no está lista.");
-  await firestoreSdk.setDoc(firestoreSdk.doc(firestore,"configuracion","operacion"),configuracion);
+  await firestoreSdk.setDoc(firestoreSdk.doc(firestore,"configuracion",configuracion.id),configuracion);
 }
 
 export async function eliminarAsignacion(id: string) {
