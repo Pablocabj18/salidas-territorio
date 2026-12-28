@@ -53,13 +53,15 @@ Para republicar las reglas:
 firebase deploy --only firestore:rules
 ```
 
+Publicá primero la aplicación y después las reglas: las versiones anteriores de la aplicación piden `registros` y `campanas` sin ingresar, y mostrarían un aviso de sincronización hasta actualizarse.
+
 La configuración web identifica el proyecto, pero la seguridad real la aplican `firestore.rules`; nunca se debe subir una cuenta de servicio.
 
 Colecciones usadas:
 
-- `registros`: cantidades agregadas de cada salida;
+- `registros`: cantidades agregadas de cada salida, legibles solo por administradores;
 - `asignaciones`: programa operativo sin nombres personales;
-- `campanas`: alcance y territorios completados;
+- `campanas`: alcance y territorios completados, legibles solo por administradores;
 - `progresoCuadras`: estado y fecha de cada cuadra, usando su identificador estable;
 - `solicitudes`: pedido privado, alcance, período y estado;
 - `reservas`: versión pública sin identidad para pintar el mapa;

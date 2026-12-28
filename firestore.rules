@@ -24,7 +24,7 @@ service cloud.firestore {
     }
 
     match /registros/{id} {
-      allow read: if true;
+      allow read: if isAdmin();
       allow create, update: if isAdmin()
         && validTerritory(request.resource.data.territorioId)
         && (!("hermanos" in request.resource.data) || (request.resource.data.hermanos is int
@@ -48,7 +48,7 @@ service cloud.firestore {
     }
 
     match /campanas/{id} {
-      allow read: if true;
+      allow read: if isAdmin();
       allow write: if isAdmin();
     }
 

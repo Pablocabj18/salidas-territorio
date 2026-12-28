@@ -30,6 +30,7 @@ let auth: Auth | null = null;
 let usuarioActual: UsuarioSesion | null = null;
 let authSdk: typeof import("firebase/auth") | null = null;
 let firestoreSdk: typeof import("firebase/firestore") | null = null;
+let dejarDatosAdmin: () => void = () => undefined;
 
 function estadoLocal(mensaje = "Datos de demostración guardados en este dispositivo"): EstadoDatos {
   return { modo: "local", conectado: true, configurado: false, mensaje };
@@ -69,8 +70,8 @@ export async function iniciarBackend(observar: Observador, observarEstado: Obser
   const subs: Unsubscribe[] = [];
   let cancelarSolicitudes: Unsubscribe | null = null;
 
-  const escuchar = <T>(nombre: keyof DatosAplicacion, coleccion: string) => {
-    subs.push(firestoreModule.onSnapshot(firestoreModule.collection(db!, coleccion), { includeMetadataChanges: true }, (snapshot) => {
+  const escuchar = <T>(nombre: keyof DatosAplicacion, coleccion: string, destino = subs) => {
+    destino.push(firestoreModule.onSnapshot(firestoreModule.collection(db!, coleccion), { includeMetadataChanges: true }, (snapshot) => {
       (datos[nombre] as T[]) = snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as T));
       publicar();
       observarEstado({
@@ -85,14 +86,21 @@ export async function iniciarBackend(observar: Observador, observarEstado: Obser
     }));
   };
 
-  escuchar<RegistroSalida>("registros", "registros");
   escuchar<Asignacion>("asignaciones", "asignaciones");
-  escuchar<Campana>("campanas", "campanas");
   escuchar<ProgresoCuadra>("progresoCuadras", "progresoCuadras");
   escuchar<ReservaTerritorial>("reservas", "reservas");
   escuchar<ConfiguracionOperacion>("configuracion", "configuracion");
 
+  // Las reglas solo dejan leer registros y campañas a los administradores: se piden después de verificar el rol.
+  const subsAdmin: Unsubscribe[] = [];
+  dejarDatosAdmin = () => {
+    subsAdmin.splice(0).forEach((cancelar) => cancelar());
+    datos.registros = [];
+    datos.campanas = [];
+  };
+
   subs.push(authModule.onAuthStateChanged(auth, async (user) => {
+    dejarDatosAdmin();
     if (!user) {
       usuarioActual = null;
       cancelarSolicitudes?.();
@@ -121,6 +129,8 @@ export async function iniciarBackend(observar: Observador, observarEstado: Obser
       if (admin.exists() && admin.data().activo === true) {
         usuarioActual = { ...sesion, rol: "administrador" };
         observarUsuario(usuarioActual);
+        escuchar<RegistroSalida>("registros", "registros", subsAdmin);
+        escuchar<Campana>("campanas", "campanas", subsAdmin);
       }
     } catch (error) {
       if (usuarioActual !== sesion) return;
@@ -137,6 +147,7 @@ export async function iniciarBackend(observar: Observador, observarEstado: Obser
 
   return () => {
     cancelarSolicitudes?.();
+    dejarDatosAdmin();
     subs.forEach((cancelar) => cancelar());
   };
 }
@@ -175,7 +186,9 @@ export async function iniciarSesion() {
 }
 
 export async function cerrarSesion() {
-  if (auth && authSdk) await authSdk.signOut(auth);
+  if (!auth || !authSdk) return;
+  dejarDatosAdmin();
+  await authSdk.signOut(auth);
 }
 
 export async function guardarRegistro(registro: Omit<RegistroSalida, "id">) {
