@@ -632,3 +632,22 @@ button:focus-visible,a:focus-visible,summary:focus-visible,.search:focus-within 
 .admin-item strong { font-size:17px; }
 .admin-item small { margin-top:2px; font-size:14px; color:#5d625b; }
 .admin-item button { flex:none; min-height:44px; padding:8px 14px; border:1px solid #9d2e29; border-radius:10px; background:#fff; color:#9d2e29; font-size:15px; font-weight:650; cursor:pointer; }
+
+/* Color de cada día: el mismo en la bandera, el territorio y las tarjetas */
+.cartel-salida { background:#fff; border-color:var(--dia); color:#20231f; }
+.cartel-texto small { color:#5d625b; }
+.cartel-texto strong { color:var(--dia); }
+.cartel-flecha { color:var(--dia); }
+.cartel-salida button:hover { background:#f1f2ed; }
+.today-card,.today-card.upcoming { border-left-color:var(--dia); }
+.salida-hora { color:var(--dia); }
+.ficha-salidas b { border-color:var(--dia); background:#fff; color:var(--dia); }
+.cartel-mapa,.cartel-mapa.actual { padding:0 0 30px 7px; border:0; border-radius:0; background:none; box-shadow:none; color:#fff; font-size:14px; filter:drop-shadow(0 2px 3px #0004); }
+.cartel-mapa:before { content:""; position:absolute; left:7px; top:0; bottom:8px; width:3px; border-radius:3px; background:var(--dia); }
+.cartel-mapa:after { content:""; position:absolute; left:0; bottom:0; width:17px; height:17px; box-sizing:border-box; border:3px solid #fff; border-radius:50%; background:var(--dia); }
+.cartel-mapa .bandera { display:block; padding:4px 19px 4px 11px; background:var(--dia); clip-path:polygon(0 0,100% 0,calc(100% - 9px) 50%,100% 100%,0 100%); }
+.cartel-mapa.actual { z-index:2; font-size:16px; }
+.cartel-mapa:focus-visible { outline:3px solid #20231f; outline-offset:2px; }
+
+.creditos { margin:20px 4px 8px; font-size:14px; line-height:1.5; color:#5d625b; }
+.creditos a { color:#155541; }

@@ -28,7 +28,7 @@ import { obtenerDatosLocales, restaurarDemo } from "./services/registros";
 import { diasTranscurridos, diferenciaPorcentual, perteneceAlMes, promedio, territoriosDeRegistro } from "./services/metricas";
 import type { AlcanceSolicitud, Asignacion, Categoria, ConfiguracionOperacion, DatosAplicacion, EstadoCuadra, EstadoDatos, Modalidad, RegistroSalida, SolicitudTerritorio, Territorio, UsuarioSesion } from "./types/domain";
 import { modoDemo } from "./config/firebase";
-import { agruparCercanos, cuandoEs, idsDeSalida, proximasSalidas } from "./utils/proximas";
+import { agruparCercanos, colorDia, cuandoEs, idsDeSalida, proximasSalidas } from "./utils/proximas";
 import { cargando, iniciarCarga, pasoListo } from "./utils/carga";
 import { panelAyuda } from "./views/ayuda";
 import { correoValido, normalizarCorreo, panelPermitido, tienePermisoAdmin } from "./utils/permisos";
@@ -60,6 +60,8 @@ let geometriasTerritorios: any = null;
 let geometriasCuadras: any = null;
 let cuadraSeleccionada: string | null = null;
 let capasListas = false;
+/** Perspectiva suave al acercarse; al ver todo el mapa vuelve a quedar plano. */
+const INCLINACION = 40;
 let siguiendoUbicacion = false;
 let idsVisibles = new Set<number>();
 let salidaCartelId: string | null = null;
@@ -384,7 +386,7 @@ function fichaMapa(territorio: Territorio, m: ReturnType<typeof metricasTerritor
   return `<div class="map-selection-card ${tarjetaMinimizada ? "collapsed" : ""}">
     <button id="toggle-selection-card" class="selection-toggle" aria-label="${tarjetaMinimizada ? "Expandir" : "Minimizar"} ficha"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
     <div class="selection-color" style="--selection:${colorCategoria[territorio.categoria]}"></div>
-    <div class="selection-main"><h2>Territorio ${territorio.id}</h2>${salidas.length ? `<p class="ficha-salidas">${salidas.map((a) => `<b>${nombreDiaPrograma(a.fecha)} · ${escaparHtml(horaCorta(a.hora))}</b>`).join("")}</p>` : ""}${admin ? `<p><i class="status-dot ${estadoClase}"></i>${m.estado}${m.ultima ? ` · hace ${diasDesde(m.ultima.fecha)} días` : " · sin registros"}</p>` : ""}${m.cuadrasTotal ? `<small class="block-summary">${textoCuadras(m, reservadas)}</small><div class="block-legend"><span><i class="pending"></i>Pendiente</span><span><i class="progress"></i>En curso</span><span><i class="reserved"></i>Reservada</span><span><i class="complete"></i>Completa</span></div>` : ""}</div>
+    <div class="selection-main"><h2>Territorio ${territorio.id}</h2>${salidas.length ? `<p class="ficha-salidas">${salidas.map((a) => `<b style="--dia:${colorDia(a.fecha)}">${nombreDiaPrograma(a.fecha)} · ${escaparHtml(horaCorta(a.hora))}</b>`).join("")}</p>` : ""}${admin ? `<p><i class="status-dot ${estadoClase}"></i>${m.estado}${m.ultima ? ` · hace ${diasDesde(m.ultima.fecha)} días` : " · sin registros"}</p>` : ""}${m.cuadrasTotal ? `<small class="block-summary">${textoCuadras(m, reservadas)}</small><div class="block-legend"><span><i class="pending"></i>Pendiente</span><span><i class="progress"></i>En curso</span><span><i class="reserved"></i>Reservada</span><span><i class="complete"></i>Completa</span></div>` : ""}</div>
     <div class="selection-buttons"><button id="share-territory" class="share-action" aria-label="Compartir territorio">${icono("compartir")}<span>Compartir</span></button>${modoCampana && campana ? `<button id="toggle-campaign-complete" class="campaign-complete ${completado ? "done" : ""}">${completado ? "✓ Completado" : "Marcar completo"}</button>` : ""}${propio && !admin ? "" : enEspera && !admin ? '<button data-panel-ficha="propios" class="request-action">Pedido enviado</button>' : `<button id="request-territory" class="request-action ${admin ? "" : "principal"}">Pedir territorio</button>`}${admin ? '<button id="view-stats" class="selection-action">Estadísticas <span>→</span></button>' : ""}</div>
     <button id="route-start" class="route-start ${admin || propio ? "" : "secondary"}" ${m.cuadrasTotal && capasListas ? "" : "disabled"}>${admin || propio ? "Iniciar recorrido" : "Ver recorrido"}</button>
   </div>`;
@@ -418,6 +420,11 @@ function editorCuadra() {
   </aside>`;
 }
 
+/** Lugar que ocupa la ficha en la computadora, para que no tape el territorio. */
+function margenFicha() {
+  return Math.max(250,(document.querySelector<HTMLElement>(".map-selection-card")?.offsetHeight??0)+45);
+}
+
 function enfocarTerritorio(id:number) {
   const territorio=territorios.find(item=>item.id===id);
   const feature=geometriasTerritorios?.features?.find((item:any)=>Number(item.properties?.id)===id);
@@ -434,7 +441,7 @@ function enfocarTerritorio(id:number) {
   const points=feature.geometry.coordinates[0] as number[][];
   const bounds=points.reduce((result,point)=>result.extend(point as [number,number]),new LngLatBounds(points[0] as [number,number],points[0] as [number,number]));
   const mobile=window.innerWidth<=760;
-  mapa.fitBounds(bounds,{padding:recorrido?{top:80,right:30,bottom:180,left:30}:mobile?{top:document.querySelector(".cartel-salida")&&tarjetaMinimizada?200:115,right:34,bottom:tarjetaMinimizada?150:270,left:34}:{top:90,right:90,bottom:250,left:285},maxZoom:17,duration:720,essential:true});
+  mapa.fitBounds(bounds,{padding:recorrido?{top:80,right:30,bottom:180,left:30}:mobile?{top:document.querySelector(".cartel-salida")&&tarjetaMinimizada?200:115,right:34,bottom:tarjetaMinimizada?150:270,left:34}:{top:90,right:90,bottom:margenFicha(),left:285},pitch:recorrido?0:INCLINACION,maxZoom:17,duration:720,essential:true});
   const url=new URL(location.href);url.searchParams.set("t",String(id));history.replaceState({},"",url);
 }
 
@@ -462,7 +469,7 @@ function tarjetaSalida(a: Asignacion, conDia: boolean) {
   const ids = [...territoriosAsignacion(a)].sort((x, y) => x - y);
   const [dia, fecha] = fechaLarga(a.fecha).split(", ");
   return `${conDia ? `<h3 class="salida-dia"><span>${dia}</span>${esHoy ? "<b>Hoy</b>" : ""}<time datetime="${a.fecha}">${fecha ?? ""}</time></h3>` : ""}
-  <article class="today-card ${esHoy ? "" : "upcoming"}">
+  <article class="today-card ${esHoy ? "" : "upcoming"}" style="--dia:${colorDia(a.fecha)}">
     <div class="salida-cuerpo"><b class="salida-hora">${escaparHtml(horaCorta(a.hora))}</b><div>
       <strong>${escaparHtml(punto || "Lugar a confirmar")}</strong>
       ${a.encargado ? `<p>Encargado: ${escaparHtml(a.encargado)}</p>` : ""}
@@ -635,6 +642,31 @@ function actualizarBotonPerspectiva() {
   };
 }
 
+/** Base clara y neutra para que se destaquen los territorios de la semana y se lean las calles. */
+function suavizarBase(map: Map) {
+  const colores: [string, string, string][] = [
+    ["background","background-color","#f4f4ee"],["landuse_residential","fill-color","#ebece4"],["park","fill-color","#dbe6d6"],["building","fill-color","#e1e2d9"],["building","fill-outline-color","#d3d5ca"],
+    ["highway_minor","line-color","#ffffff"],["highway_major_casing","line-color","#c9ccc2"],["highway-name-minor","text-color","#4a5149"],["highway-name-major","text-color","#363d36"],
+  ];
+  colores.forEach(([capa, propiedad, color]) => { if (map.getLayer(capa)) map.setPaintProperty(capa, propiedad as any, color); });
+}
+
+/** Fondo redondeado que se estira según el número del territorio. */
+function crearPastilla(map: Map) {
+  const lienzo = document.createElement("canvas");
+  lienzo.width = lienzo.height = 48;
+  const c = lienzo.getContext("2d");
+  if (!c) return;
+  c.beginPath();
+  c.roundRect(3, 3, 42, 42, 12);
+  c.fillStyle = "#fffffff2";
+  c.fill();
+  c.lineWidth = 2;
+  c.strokeStyle = "#b9beb3";
+  c.stroke();
+  map.addImage("pastilla", c.getImageData(0, 0, 48, 48), { pixelRatio: 2, stretchX: [[16, 32]], stretchY: [[16, 32]], content: [10, 7, 38, 41] });
+}
+
 function agregarEdificios(map: Map) {
   const edificios = map.getStyle().layers.find(layer => layer.type === "fill" && layer["source-layer"] === "building");
   if (edificios?.type !== "fill") return;
@@ -646,7 +678,7 @@ function agregarEdificios(map: Map) {
     minzoom: 15,
     layout: { visibility: map.getPitch() > 0 ? "visible" : "none" },
     paint: {
-      "fill-extrusion-color": "#c4c8c5",
+      "fill-extrusion-color": "#d9dad1",
       "fill-extrusion-height": ["to-number", ["get", "render_height"], 4],
       "fill-extrusion-base": ["to-number", ["get", "render_min_height"], 0],
       "fill-extrusion-opacity": 0.65,
@@ -697,7 +729,9 @@ function iniciarMapa(visibles: Territorio[]) {
       const original=await response.json();
       if (mapa !== nuevo) return;
       geometriasTerritorios=original;
+      suavizarBase(nuevo);
       agregarEdificios(nuevo);
+      crearPastilla(nuevo);
       crearCapas(nuevo);
       capasListas=true;
       pasoListo("mapa");
@@ -726,15 +760,16 @@ function crearCapas(map: Map) {
   map.addLayer({id:"territorios-fill",type:"fill",source:"territorios"});
   map.addLayer({id:"territorios-line",type:"line",source:"territorios"});
   map.addLayer({id:"territorios-selected",type:"line",source:"territorios",paint:{
-    "line-color":"#147cff","line-width":7,"line-opacity":.42,"line-blur":2,
+    "line-color":"#2b2f2a","line-width":4,
   }});
   map.addLayer({id:"territorios-labels",type:"symbol",source:"centros",layout:{
     "text-field":["to-string",["get","id"]],"text-font":["Noto Sans Bold"],"text-size":["interpolate",["linear"],["zoom"],12,11,16,14,19,17],"text-allow-overlap":true,
+    "icon-image":["step",["zoom"],"",14.4,"pastilla"],"icon-text-fit":"both","icon-text-fit-padding":[1,5,1,5],"icon-allow-overlap":true,
   },paint:{"text-color":"#141615","text-halo-color":"rgba(255,255,255,.96)","text-halo-width":2.2}});
   map.addLayer({id:"territorios-status",type:"circle",source:"centros",layout:{visibility:"none"},paint:{
     "circle-radius":["interpolate",["linear"],["zoom"],12,2.5,17,4],"circle-color":["get","statusColor"],"circle-stroke-color":"#fff","circle-stroke-width":1.5,"circle-translate":[10,-10],
   }});
-  map.addLayer({id:"cuadras-fill",type:"fill",source:"cuadras",minzoom:14.6});
+  map.addLayer({id:"cuadras-fill",type:"fill",source:"cuadras",minzoom:14.6},"territorios-labels");
   map.addLayer({id:"cuadras-line",type:"line",source:"cuadras",minzoom:14.2,paint:{
     "line-color":["case",["get","reservada"],"#4f3eb6",["match",["get","estado"],"Completada","#247a49","En curso","#a86c0b","#52605a"]],"line-width":2,"line-dasharray":[2,1],"line-opacity":.9,
   }});
@@ -794,17 +829,24 @@ function actualizarCapas() {
 function pintarMapa() {
   if (!mapa || !capasListas) return;
   const marcado=["==",["get","id"],territorioMarcado()] as any;
-  // Durante el recorrido no se pinta el programa: el amarillo cambiaría los colores de las cuadras.
+  // Durante el recorrido no se pinta el programa: esos colores se confundirían con los de las cuadras.
   const salidas=recorrido||modoCampana?[]:salidasDelMapa();
   const enLista=(ids:number[])=>["in",["get","id"],["literal",ids]] as any;
+  const actuales=salidas.length?idsDeSalida(salidaDelCartel(salidas)):[];
+  const colores=new globalThis.Map<number,string>();
+  salidas.forEach((salida)=>idsDeSalida(salida).forEach((id)=>{if(!colores.has(id))colores.set(id,colorDia(salida.fecha));}));
+  actuales.forEach((id)=>colores.set(id,colorDia(salidaDelCartel(salidas).fecha)));
+  // La persona común ve los demás territorios en un tono neutro; las categorías del plano son para administrar.
+  const base:any=esAdmin()||modoCampana?["get","color"]:"#6d786f";
+  const color:any=colores.size?["match",["get","id"],...[...colores].flat(),base]:base;
   const programado=enLista(salidas.flatMap(idsDeSalida));
-  const actual=enLista(salidas.length?idsDeSalida(salidaDelCartel(salidas)):[]);
+  const actual=enLista(actuales);
   mapa.setPaintProperty("territorios-fill","fill-color",modoCampana
     ?["match",["get","campanaEstado"],"completo","#35a768","pendiente","#f0a52b","#a7aaa4"]
-    :["case",programado,"#ffcf1a",["get","color"]]);
-  mapa.setPaintProperty("territorios-fill","fill-opacity",modoCampana?["case",marcado,.52,.34]:["case",actual,.72,programado,.42,marcado,.34,.12]);
-  mapa.setPaintProperty("territorios-line","line-color",["case",actual,"#5c4300",["get","color"]]);
-  mapa.setPaintProperty("territorios-line","line-width",["case",marcado,4,actual,4,2]);
+    :color);
+  mapa.setPaintProperty("territorios-fill","fill-opacity",modoCampana?["case",marcado,.52,.34]:["case",actual,.6,programado,.38,marcado,.24,esAdmin()?.12:.07]);
+  mapa.setPaintProperty("territorios-line","line-color",color);
+  mapa.setPaintProperty("territorios-line","line-width",["case",marcado,4,actual,4,programado,3,esAdmin()?2:1.4]);
   mapa.setPaintProperty("territorios-line","line-opacity",["case",marcado,1,.82]);
   mapa.setFilter("territorios-selected",marcado);
   mapa.setLayoutProperty("territorios-status","visibility",esAdmin()?"visible":"none");
@@ -849,7 +891,7 @@ function cartelSalida() {
   const salida=salidaDelCartel(salidas);
   const ids=[...idsDeSalida(salida)].sort((a,b)=>a-b);
   const varias=salidas.length>1;
-  return `<section class="cartel-salida" aria-label="Próximas salidas">
+  return `<section class="cartel-salida" style="--dia:${colorDia(salida.fecha)}" aria-label="Próximas salidas">
     ${varias ? '<button data-cartel="-1" class="cartel-flecha" aria-label="Salida anterior">‹</button>' : ""}
     <button id="cartel-ver" class="cartel-texto"><small>${varias ? `Próximas salidas · ${salidas.indexOf(salida)+1} de ${salidas.length}` : "Próxima salida"}</small>
       <strong>${escaparHtml(cuandoEs(salida.fecha, salida.hora, HOY))}</strong>
@@ -887,7 +929,7 @@ function encuadrarSalida() {
     .forEach((f:any)=>(f.geometry.coordinates[0] as [number,number][]).forEach((p)=>bounds.extend(p)));
   if (bounds.isEmpty()) return;
   const mobile=window.innerWidth<=760;
-  mapa.fitBounds(bounds,{padding:mobile?{top:225,right:60,bottom:215,left:60}:{top:185,right:110,bottom:250,left:285},maxZoom:16,duration:720,essential:true});
+  mapa.fitBounds(bounds,{padding:mobile?{top:225,right:60,bottom:215,left:60}:{top:185,right:110,bottom:margenFicha(),left:285},pitch:INCLINACION,maxZoom:16,duration:720,essential:true});
 }
 
 /** Cartelitos con día y hora sobre cada zona pintada. */
@@ -914,10 +956,15 @@ function ponerCarteles() {
   zonas.forEach(({lngLat,salidas:deZona})=>{
     const elemento=document.createElement("button");
     elemento.type="button";
-    elemento.className="cartel-mapa"+(deZona.includes(actual)?" actual":"");
-    deZona.forEach((salida)=>{const linea=document.createElement("span");linea.textContent=cuandoEs(salida.fecha,salida.hora,HOY);elemento.append(linea);});
+    const esActual=deZona.includes(actual);
+    elemento.className="cartel-mapa"+(esActual?" actual":"");
+    elemento.style.setProperty("--dia",colorDia((esActual?actual:deZona[0]).fecha));
+    const tela=document.createElement("span");
+    tela.className="bandera";
+    elemento.append(tela);
+    deZona.forEach((salida)=>{const linea=document.createElement("span");linea.textContent=cuandoEs(salida.fecha,salida.hora,HOY);tela.append(linea);});
     elemento.addEventListener("click",(evento)=>{evento.stopPropagation();mostrarSalida(deZona[0].id);});
-    carteles.push(new Marker({element:elemento,anchor:"bottom"}).setLngLat(lngLat).addTo(mapa!));
+    carteles.push(new Marker({element:elemento,anchor:"bottom-left",offset:[-8,8]}).setLngLat(lngLat).addTo(mapa!));
   });
 }
 
@@ -1497,7 +1544,7 @@ function bindEvents() {
   document.querySelectorAll<HTMLButtonElement>("[data-select]").forEach(b=>b.addEventListener("click",()=>{const id=Number(b.dataset.select);if(!esAdmin()){verEnMapa(id);return;}seleccionado=id;territorioElegido=true;panelActivo="estadisticas";render();}));
   document.querySelector<HTMLInputElement>("#search")?.addEventListener("input",e=>{busqueda=(e.target as HTMLInputElement).value.replace(/\D/g,"").slice(0,2);const input=e.target as HTMLInputElement;input.value=busqueda;const t=territorios.find(t=>String(t.id)===busqueda);if(t)enfocarTerritorio(t.id);});
   document.querySelector("#reset")?.addEventListener("click",()=>{categoriaActiva="Todas";busqueda="";render();});
-  document.querySelector("#fit-map")?.addEventListener("click",()=>{const mobile=window.innerWidth<=760;mapa?.fitBounds([[GEO_BOUNDS.west,GEO_BOUNDS.south],[GEO_BOUNDS.east,GEO_BOUNDS.north]],{padding:mobile?{top:85,right:30,bottom:tarjetaMinimizada?135:240,left:30}:{top:85,right:75,bottom:115,left:285}});if(mapa)mapa.setZoom(mapa.getZoom()-.7);});
+  document.querySelector("#fit-map")?.addEventListener("click",()=>{const mobile=window.innerWidth<=760;mapa?.fitBounds([[GEO_BOUNDS.west,GEO_BOUNDS.south],[GEO_BOUNDS.east,GEO_BOUNDS.north]],{pitch:0,bearing:0,padding:mobile?{top:85,right:30,bottom:tarjetaMinimizada?135:240,left:30}:{top:85,right:75,bottom:115,left:285}});if(mapa)mapa.setZoom(mapa.getZoom()-.7);});
   document.querySelector("#locate-me")?.addEventListener("click",()=>controlUbicacion?.trigger());
   document.querySelector("#campaign-map-toggle")?.addEventListener("click",()=>{modoCampana=!modoCampana;render();});
   document.querySelector("#data-status")?.addEventListener("click",()=>alert(estadoDatos.mensaje));

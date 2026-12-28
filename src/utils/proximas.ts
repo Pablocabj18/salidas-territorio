@@ -17,6 +17,13 @@ export function proximasSalidas(asignaciones: Asignacion[], hoy: Date) {
     .sort((a, b) => `${a.fecha}${a.hora}`.localeCompare(`${b.fecha}${b.hora}`));
 }
 
+/** Un color por día de la semana, de domingo a sábado. Todos admiten texto blanco encima. */
+const COLORES_DIA = ["#7449a8", "#1f6fb2", "#b4531a", "#1f7a52", "#b03a5b", "#8a6500", "#1d7480"];
+
+export function colorDia(fecha: string) {
+  return COLORES_DIA[new Date(`${fecha}T12:00:00`).getDay()];
+}
+
 /** "Hoy 9:40", "Mañana 9:40" o "Lunes 9:40". */
 export function cuandoEs(fecha: string, hora: string, hoy: Date) {
   const horaCorta = hora.replace(/^0(?=\d)/, "");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Asignacion } from "../types/domain";
-import { agruparCercanos, cuandoEs, proximasSalidas } from "./proximas";
+import { agruparCercanos, colorDia, cuandoEs, proximasSalidas } from "./proximas";
 
 const hoy = new Date("2026-12-28T10:00:00");
 const salida = (id: string, fecha: string, hora: string, extra: Partial<Asignacion> = {}): Asignacion =>
@@ -30,5 +30,13 @@ describe("próximas salidas en el mapa", () => {
     const grupos = agruparCercanos([p(1, -31.4), p(3, -31.408), p(2, -31.404), p(9, -31.44)]);
     expect(grupos.map((g) => g.map((x) => x.id).sort())).toEqual(expect.arrayContaining([[1, 2, 3], [9]]));
     expect(grupos).toHaveLength(2);
+  });
+});
+
+describe("color de cada día", () => {
+  it("usa un color distinto por día y lo repite la semana siguiente", () => {
+    const semana = ["2026-12-27", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"];
+    expect(new Set(semana.map(colorDia)).size).toBe(7);
+    expect(colorDia("2027-01-04")).toBe(colorDia("2026-12-28"));
   });
 });

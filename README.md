@@ -39,7 +39,7 @@ npm run build
 
 Para probar sin tocar los datos reales, creá un archivo `.env.local` con `VITE_MODO_DEMO=admin` o `VITE_MODO_DEMO=publicador`: usa datos de ejemplo y guarda los cambios únicamente en el navegador actual. Cada valor muestra la interfaz de ese rol.
 
-El mapa pinta de amarillo los territorios de las salidas que faltan de la semana en curso (hasta el sábado), con un cartel de día y hora. Se arma solo a partir del programa semanal.
+El mapa pinta con un color por día los territorios de las salidas que faltan de la semana en curso (hasta el sábado), con una banderita de día y hora. Se arma solo a partir del programa semanal.
 
 Los publicadores ven Mapa, Salidas y Mis territorios. Estadísticas, informes, campañas, categorías y gestión del programa aparecen solo para administradores.
 

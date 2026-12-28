@@ -8,9 +8,9 @@ const mapaCuadras = `<svg viewBox="0 0 240 110" class="dibujo-mapa">
 
 const mapaSalida = `<svg viewBox="0 0 240 110" class="dibujo-mapa">
   <g stroke="#fff" stroke-width="4" fill="#dfe3dc"><rect x="4" y="30" width="74" height="76" rx="4"/><rect x="162" y="30" width="74" height="76" rx="4"/></g>
-  <rect x="83" y="32" width="74" height="72" rx="3" fill="#ffcf1a" stroke="#5c4300" stroke-width="4"/>
+  <rect x="83" y="32" width="74" height="72" rx="3" fill="#8fb7d9" stroke="#1f6fb2" stroke-width="4"/>
   <g font-size="20" font-weight="700" text-anchor="middle" fill="#2e2400"><text x="41" y="76">35</text><text x="120" y="76">36</text><text x="199" y="76">37</text></g>
-  <rect x="67" y="3" width="106" height="26" rx="7" fill="#ffcf1a" stroke="#7a5b00" stroke-width="2"/><text x="120" y="22" font-size="16" font-weight="700" text-anchor="middle" fill="#2e2400">Lunes 9:40</text></svg>`;
+  <path d="M96 4V50" stroke="#1f6fb2" stroke-width="3"/><circle cx="96" cy="50" r="5" fill="#1f6fb2" stroke="#fff" stroke-width="2"/><path d="M95 3H208L199 16L208 29H95Z" fill="#1f6fb2"/><text x="147" y="22" font-size="16" font-weight="700" text-anchor="middle" fill="#fff">Lunes 9:40</text></svg>`;
 
 const temas: Tema[] = [
   {
@@ -18,7 +18,7 @@ const temas: Tema[] = [
     pasos: [
       { texto: "Tocá <b>Salidas</b> en el menú. Vas a ver el día, la hora y el lugar de encuentro." },
       { texto: "Si no sabés llegar, tocá <b>Cómo llegar</b>. Se abre el mapa del teléfono.", dibujo: boton("Cómo llegar", "claro") },
-      { texto: "En el <b>Mapa</b>, los territorios de esta semana están pintados de amarillo, con el día y la hora.", dibujo: mapaSalida },
+      { texto: "En el <b>Mapa</b>, los territorios de esta semana están pintados y tienen una banderita con el día y la hora. Cada día tiene su color.", dibujo: mapaSalida },
     ],
     ir: { panel: "planificacion", texto: "Ver las salidas" },
   },
@@ -45,6 +45,13 @@ const temas: Tema[] = [
   },
 ];
 
+/** Créditos que exige la licencia de las fotos de public/carga. */
+const fotos = [
+  ["Jardín Botánico", "Carrarafrancisco", "Jardín_Botánico_de_San_Francisco.jpg"],
+  ["Sociedad Rural", "Aguzanotti", "Sociedad_Rural_de_San_Francisco.jpg"],
+  ["Vista de San Francisco", "Tomás Baima", "Vista_de_San_Francisco.jpg"],
+];
+
 /** Guía para quienes usan poco la tecnología. Los textos entre negritas deben coincidir con los botones reales. */
 export function panelAyuda(abierto: number) {
   return `<div class="detail-head"><h2>Ayuda</h2></div>
@@ -54,5 +61,6 @@ export function panelAyuda(abierto: number) {
       <ol>${tema.pasos.map((paso) => `<li><p>${paso.texto}</p>${paso.dibujo ? `<div class="ayuda-dibujo" aria-hidden="true">${paso.dibujo}</div>` : ""}</li>`).join("")}</ol>
       <button class="walk-link" data-panel="${tema.ir.panel}">${tema.ir.texto}</button>
     </details>`).join("")}
-    <a class="walk-link secondary" href="https://www.jw.org/finder?wtlocale=S&amp;bible=40024014" target="_blank" rel="noopener noreferrer">Leer Mateo 24:14 en jw.org</a>`;
+    <a class="walk-link secondary" href="https://www.jw.org/finder?wtlocale=S&amp;bible=40024014" target="_blank" rel="noopener noreferrer">Leer Mateo 24:14 en jw.org</a>
+    <p class="creditos">Fotos de la pantalla de carga: ${fotos.map(([titulo, autor, archivo]) => `<a href="https://commons.wikimedia.org/wiki/File:${encodeURIComponent(archivo)}" target="_blank" rel="noopener noreferrer">${titulo}</a>, de ${autor}`).join("; ")}. Wikimedia Commons, licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>. Se muestran recortadas y dos de ellas, aclaradas.</p>`;
 }
