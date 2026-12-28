@@ -9,5 +9,7 @@ const config: FirebaseOptions = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:718796937265:web:b1a894aa272317fff41d10",
 };
 
-export const firebaseConfigurado = Boolean(config.apiKey && config.authDomain && config.projectId && config.appId);
+/** Solo para desarrollo: VITE_MODO_DEMO=admin o publicador usa datos locales de ejemplo, sin tocar Firebase. */
+export const modoDemo: string | undefined = import.meta.env.VITE_MODO_DEMO || undefined;
+export const firebaseConfigurado = !modoDemo && Boolean(config.apiKey && config.authDomain && config.projectId && config.appId);
 export default config;

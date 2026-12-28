@@ -1,5 +1,5 @@
 import { estadoDelPeriodo, resumenCuadras, participantes, salidasDelDia } from "./utils/recorrido";
-import { GeolocateControl, LngLatBounds, Map, NavigationControl, setWorkerUrl } from "maplibre-gl";
+import { GeolocateControl, LngLatBounds, Map, Marker, NavigationControl, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
@@ -25,6 +25,9 @@ import {
 import { obtenerDatosLocales, restaurarDemo } from "./services/registros";
 import { diasTranscurridos, diferenciaPorcentual, perteneceAlMes, promedio, territoriosDeRegistro } from "./services/metricas";
 import type { AlcanceSolicitud, Asignacion, Categoria, ConfiguracionOperacion, DatosAplicacion, EstadoCuadra, EstadoDatos, Modalidad, RegistroSalida, SolicitudTerritorio, Territorio, UsuarioSesion } from "./types/domain";
+import { modoDemo } from "./config/firebase";
+import { agruparCercanos, cuandoEs, idsDeSalida, proximasSalidas } from "./utils/proximas";
+import { panelPermitido, tienePermisoAdmin } from "./utils/permisos";
 import { desplazarDias, fechaIsoLocal, parsearTerritorios, rangoSemana } from "./utils/programa";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -41,6 +44,9 @@ type Estado = "Al dia" | "Atencion" | "Atrasado" | "Sin datos";
 
 const territorioEnUrl = Number(new URLSearchParams(location.search).get("t"));
 let seleccionado = territorioEnUrl >= 1 && territorioEnUrl <= 96 ? territorioEnUrl : 36;
+let territorioElegido = territorioEnUrl >= 1 && territorioEnUrl <= 96;
+let enfoquePendiente: number | null = null;
+let renderPendiente = false;
 let categoriaActiva: Categoria | "Todas" = "Todas";
 let busqueda = "";
 let panelActivo: Panel = "mapa";
@@ -49,9 +55,18 @@ let controlUbicacion: GeolocateControl | null = null;
 let geometriasTerritorios: any = null;
 let geometriasCuadras: any = null;
 let cuadraSeleccionada: string | null = null;
-let vistaMapa: { centro: [number, number]; zoom: number; pitch: number; bearing: number } = { centro: [-62.10888, -31.41975], zoom: 14, pitch: 0, bearing: 0 };
+let capasListas = false;
+let siguiendoUbicacion = false;
+let idsVisibles = new Set<number>();
+let salidaCartelId: string | null = null;
+let encuadrePendiente = false;
+let carteles: Marker[] = [];
+let inicioResuelto = territorioEnUrl >= 1 && territorioEnUrl <= 96;
 let mapaInicializado = false;
-let datosAplicacion: DatosAplicacion = obtenerDatosLocales();
+// Con Firebase se empieza vacío: los datos de ejemplo no deben verse como reales mientras carga.
+let datosAplicacion: DatosAplicacion = firebaseConfigurado
+  ? { registros: [], asignaciones: [], campanas: [], progresoCuadras: [], solicitudes: [], reservas: [], configuracion: [] }
+  : obtenerDatosLocales();
 let estadoDatos: EstadoDatos = { modo: "local", conectado: true, configurado: firebaseConfigurado, mensaje: "Cargando datos" };
 let usuario: UsuarioSesion | null = null;
 let modoCampana = false;
@@ -62,6 +77,19 @@ let asignacionFinalizandoId: string | null = null;
 
 const fechaCorta = new Intl.DateTimeFormat("es-AR", { day: "numeric", month: "short" });
 const mesNombre = new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric" });
+
+function esAdmin() {
+  return tienePermisoAdmin(usuario?.rol, firebaseConfigurado, modoDemo);
+}
+
+/** Territorio resaltado: 0 cuando una persona sin rol de administrador todavía no eligió ninguno. */
+function territorioMarcado() {
+  return territorioElegido || esAdmin() ? seleccionado : 0;
+}
+
+function fechaLarga(fecha: string) {
+  return capitalizar(new Intl.DateTimeFormat("es-AR", { weekday: "long", day: "numeric", month: "long" }).format(new Date(`${fecha}T12:00:00`)));
+}
 
 function formatearRango(desde: string, hasta: string) {
   return `${fechaCorta.format(new Date(`${desde}T12:00:00`))} – ${fechaCorta.format(new Date(`${hasta}T12:00:00`))}`;
@@ -153,7 +181,7 @@ function solicitudPropiaPara(cuadraId: string) {
 }
 
 function puedeEditarCuadra(cuadraId: string) {
-  return estadoDatos.modo === "local" || usuario?.rol === "administrador" || Boolean(solicitudPropiaPara(cuadraId));
+  return esAdmin() || Boolean(solicitudPropiaPara(cuadraId));
 }
 
 function metricasTerritorio(territorio: Territorio) {
@@ -197,9 +225,23 @@ function datosGlobales() {
 
 const diferencia = diferenciaPorcentual;
 
+/** Para cambios que llegan solos: si hay un formulario abierto, espera a que se cierre para no borrar lo escrito. */
+function renderDesdeDatos() {
+  if (!recorrido && document.querySelector("dialog[open]")) { renderPendiente = true; return; }
+  render();
+}
+document.addEventListener("close", () => {
+  if (renderPendiente && !document.querySelector("dialog[open]")) render();
+}, true);
+
 function render() {
+  renderPendiente = false;
   if (recorrido) { actualizarRecorrido(); return; }
-  if (mapa) { mapa.remove(); mapa = null; }
+  const admin = esAdmin();
+  panelActivo = panelPermitido(panelActivo, admin);
+  if (!admin) { categoriaActiva = "Todas"; modoCampana = false; }
+  document.body.classList.toggle("vista-simple", !admin);
+  if (panelActivo === "propios") marcarRespuestasVistas();
   const global = datosGlobales();
   const actual = territorios.find((t) => t.id === seleccionado) ?? territorios[0];
   const metrica = metricasTerritorio(actual);
@@ -207,47 +249,47 @@ function render() {
   const diferenciaSalidas = diferencia(global.actuales.length, global.anteriores.length);
   const nombreMesActual = new Intl.DateTimeFormat("es-AR", { month: "long" }).format(HOY);
   const nombreMesAnterior = new Intl.DateTimeFormat("es-AR", { month: "long" }).format(new Date(HOY.getFullYear(), HOY.getMonth() - 1, 1));
-  const puedeEditar = estadoDatos.modo === "local" || usuario?.rol === "administrador";
   const campanaActiva = datosAplicacion.campanas.find((campana) => campana.activa);
 
   app.innerHTML = `
     <header class="topbar">
-      <a class="brand" href="#"><span class="brand-mark">TO</span><span>Territorios Oeste</span></a>
+      <a class="brand" href="#" aria-label="Territorios Oeste, San Francisco"><span class="brand-mark">${icono("mapa")}</span><span class="brand-text"><strong>Territorios</strong><small>Oeste · San Francisco</small></span></a>
       <nav class="main-nav" aria-label="Secciones">
-        ${navButton("mapa", "Mapa")}${navButton("planificacion", "Salidas")}${navButton("propios", "Mis territorios")}${navButton("mas", "Más")}
+        ${navButton("mapa", "Mapa")}${navButton("planificacion", "Salidas")}${navButton("propios", "Mis territorios", respuestasSinVer().length)}${admin ? navButton("mas", "Administrar", datosAplicacion.solicitudes.filter((s) => s.estado === "Pendiente").length) : ""}
       </nav>
       <div class="header-actions">
-        <button id="data-status" class="sync-pill ${estadoDatos.conectado ? "online" : "offline"}" title="${estadoDatos.mensaje}"><i></i>${estadoDatos.modo === "firebase" ? (estadoDatos.conectado ? "Sincronizado" : "Sin conexión") : "Demo local"}</button>
-        ${firebaseConfigurado ? (usuario ? `<button id="auth-action" class="account-button" title="Cuenta de ${usuario.rol === "administrador" ? "administración" : "lectura"}">${usuario.foto ? `<img src="${escaparHtml(usuario.foto)}" alt="">` : "👤"}<span>${usuario.rol === "administrador" ? "Admin" : "Lectura"}</span></button>` : '<button id="auth-action" class="account-button logged-out" aria-label="Ingresar con Google"><b class="google-mark" aria-hidden="true">G</b><span>Ingresar</span></button>') : ""}
-        <button id="new-record-top" class="header-primary" aria-label="Registrar salida" ${puedeEditar ? "" : "disabled"}>+ Registrar salida</button>
+        ${admin || (estadoDatos.modo === "firebase" && !estadoDatos.conectado) ? `<button id="data-status" class="sync-pill ${estadoDatos.conectado ? "online" : "offline"}" title="${estadoDatos.mensaje}"><i></i>${estadoDatos.modo === "firebase" ? (estadoDatos.conectado ? "Sincronizado" : "Sin conexión") : firebaseConfigurado ? "Conectando" : "Demo local"}</button>` : ""}
+        ${firebaseConfigurado ? (usuario ? `<button id="auth-action" class="account-button" title="Cerrar sesión">${usuario.foto ? `<img src="${escaparHtml(usuario.foto)}" alt="">` : "👤"}<span>${usuario.rol === "administrador" ? "Admin" : "Salir"}</span></button>` : '<button id="auth-action" class="account-button logged-out" aria-label="Ingresar con Google"><b class="google-mark" aria-hidden="true">G</b><span>Ingresar</span></button>') : ""}
+        ${admin ? '<button id="new-record-top" class="header-primary" aria-label="Registrar salida">+ Registrar salida</button>' : ""}
       </div>
     </header>
     <main class="dashboard ${panelActivo === "mapa" ? "map-mode" : ""} ${tarjetaMinimizada ? "selection-collapsed" : ""}">
       <aside class="sidebar">
-        <div class="sidebar-heading"><div><span class="eyebrow">EXPLORAR</span><h1>Territorios</h1></div><span class="count">${filtrados.length}/96</span></div>
-        <label class="search"><span>⌕</span><input id="search" value="${busqueda}" inputmode="numeric" placeholder="Buscar por numero" aria-label="Buscar territorio por numero"></label>
-        <div class="filter-label">CATEGORIA DEL PLANO</div>
+        <div class="sidebar-heading"><div><h1>Territorios</h1></div>${admin ? `<span class="count">${filtrados.length}/96</span>` : ""}</div>
+        <label class="search"><span>⌕</span><input id="search" value="${busqueda}" inputmode="numeric" placeholder="Buscar por número" aria-label="Buscar territorio por número"></label>
+        ${admin ? `<div class="filter-label">CATEGORÍA DEL PLANO</div>
         <div class="category-list">
           <button class="category ${categoriaActiva === "Todas" ? "active" : ""}" data-category="Todas"><span class="all-dots">•••</span><span>Todas</span><b>96</b></button>
           ${categorias.map((c) => `<button class="category ${categoriaActiva === c ? "active" : ""}" data-category="${c}"><i style="background:${colorCategoria[c]}"></i><span>${c}</span><b>${territorios.filter((t) => t.categoria === c).length}</b></button>`).join("")}
         </div>
-        <div class="filter-label">ESTADO DE ATENCION</div>
+        <div class="filter-label">ESTADO DE ATENCIÓN</div>
         <div class="status-legend"><span><i class="status-dot current"></i>Al dia</span><span><i class="status-dot warning"></i>Atencion</span><span><i class="status-dot late"></i>Atrasado</span></div>
         ${campanaActiva ? `<button id="campaign-map-toggle" class="campaign-toggle ${modoCampana ? "active" : ""}"><span>◎</span><div><strong>${modoCampana ? "Vista de campaña" : "Ver campaña"}</strong><small>${campanaActiva.completados.length}/${campanaActiva.territorioIds.length} territorios</small></div></button>` : ""}
         <div class="sidebar-note"><span>i</span><p>El color exterior indica la categoria original. El punto superior muestra cuanto tiempo paso desde la ultima salida.</p></div>
-        <button id="reset" class="reset-button">Restablecer filtros</button>
+        <button id="reset" class="reset-button">Restablecer filtros</button>` : ""}
       </aside>
       <section class="workspace">
-        <div class="summary-row">
+        ${admin ? `<div class="summary-row">
           <article><span>Territorios trabajados</span><strong>${global.territoriosMes}</strong><small>de 96 este mes</small></article>
           <article><span>Salidas en ${nombreMesActual}</span><strong>${global.actuales.length}</strong><small><em class="${diferenciaSalidas >= 0 ? "up" : "down"}">${diferenciaSalidas >= 0 ? "↑" : "↓"} ${Math.abs(diferenciaSalidas)}%</em> vs. ${nombreMesAnterior}</small></article>
           <article><span>Apoyo promedio</span><strong>${global.apoyo || "—"}</strong><small>hermanos por salida</small></article>
-        </div>
+        </div>` : ""}
         <div class="map-card">
-          <div class="map-toolbar"><div><h2>San Francisco</h2></div><div class="map-tools"><button id="map-dimension" class="round-map-action">3D</button><button id="locate-me" class="round-map-action" aria-label="Mostrar mi ubicación" title="Mi ubicación">${icono("ubicacion")}</button><button id="fit-map" class="round-map-action" aria-label="Ver todos los territorios" title="Ver todos">${icono("encuadrar")}</button></div></div>
+          <div class="map-toolbar"><div><h2>San Francisco</h2></div><div class="map-tools">${admin ? '<button id="map-dimension" class="round-map-action">3D</button>' : ""}<button id="locate-me" class="round-map-action" aria-label="Mostrar mi ubicación" title="Mi ubicación">${icono("ubicacion")}</button><button id="fit-map" class="round-map-action" aria-label="Ver todos los territorios" title="Ver todos">${icono("encuadrar")}</button></div></div>
           <div id="territory-map" aria-label="Mapa interactivo de territorios y cuadras"></div>
+          ${panelActivo === "mapa" ? cartelSalida() : ""}
           ${editorCuadra()}
-          <div class="route-bar"><strong id="route-count"></strong><button id="route-exit">Finalizar</button><span id="route-message" role="status"></span><button id="route-undo" hidden>Deshacer</button></div>
+          <div class="route-bar"><strong id="route-count"></strong><button id="route-exit">Terminar</button><span id="route-message" role="status"></span><button id="route-undo" hidden>Deshacer</button></div>
           <div class="map-footer"><span><i class="pulse"></i> ${filtrados.length} territorios visibles</span><span>Cartografía © OpenStreetMap · límites: KML del 28/09/2026</span></div>
         </div>
       </section>
@@ -256,9 +298,11 @@ function render() {
     <dialog id="route-summary"><div class="route-result"><h2></h2><p></p><small>Avance del período · Los cambios ya se guardaron.</small>
     <button id="route-done" class="walk-link">Finalizar recorrido</button>
     <button id="route-pause">Pausar y salir</button><button id="route-back">Seguir recorriendo</button></div></dialog>
-    ${modalRegistro()}${modalAsignacion()}${modalFinalizarAsignacion()}${modalCampana()}${modalSolicitud()}${modalPrograma()}`;
+    ${admin ? modalRegistro() + modalAsignacion() + modalFinalizarAsignacion() + modalCampana() : ""}${modalSolicitud()}${modalPrograma()}`;
   iniciarMapa(filtrados);
   bindEvents();
+  bindCartel();
+  atenderPendientes();
 }
 
 function icono(nombre: "propios"|"mas"|"mapa"|"estadisticas"|"planificacion"|"informe"|"ubicacion"|"encuadrar"|"compartir") {
@@ -275,21 +319,75 @@ function icono(nombre: "propios"|"mas"|"mapa"|"estadisticas"|"planificacion"|"in
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[nombre]}</svg>`;
 }
-function navButton(panel: Panel, texto: string) { return `<button data-panel="${panel}" class="nav-button ${panelActivo === panel || (panel === "mas" && ["informe","estadisticas"].includes(panelActivo)) ? "active" : ""}">${icono(panel)}<span>${texto}</span></button>`; }
+function navButton(panel: Panel, texto: string, avisos = 0) { return `<button data-panel="${panel}" class="nav-button ${panelActivo === panel || (panel === "mas" && ["informe","estadisticas"].includes(panelActivo)) ? "active" : ""}">${icono(panel)}<span>${texto}</span>${avisos ? `<b class="nav-aviso" aria-label="${avisos} sin ver">${avisos}</b>` : ""}</button>`; }
+
+function claveRespuestas() { return "territorios:respuestas-vistas:" + (usuario?.uid ?? "visitante"); }
+
+function respuestasVistas(): string[] {
+  try { const guardadas = JSON.parse(localStorage.getItem(claveRespuestas()) ?? "[]"); return Array.isArray(guardadas) ? guardadas : []; }
+  catch { return []; }
+}
+
+/** Pedidos propios ya respondidos y todavía vigentes que la persona no miró. */
+function respuestasSinVer() {
+  const vistas = respuestasVistas();
+  const hoy = fechaIsoLocal(HOY);
+  return datosAplicacion.solicitudes.filter((s) => ["Aprobada", "Rechazada"].includes(s.estado) && s.hasta >= hoy
+    && (!firebaseConfigurado || s.solicitadoPorUid === usuario?.uid) && !vistas.includes(s.id + s.estado));
+}
+
+function marcarRespuestasVistas() {
+  const nuevas = respuestasSinVer().map((s) => s.id + s.estado);
+  if (nuevas.length) localStorage.setItem(claveRespuestas(), JSON.stringify([...respuestasVistas(), ...nuevas].slice(-100)));
+}
+
+/** Abre WhatsApp con el texto listo; la persona elige a quién mandarlo. */
+function enlaceWhatsApp(texto: string, territorioId?: number) {
+  const url = new URL(location.origin + location.pathname);
+  if (territorioId) url.searchParams.set("t", String(territorioId));
+  return "https://wa.me/?text=" + encodeURIComponent(texto + " " + url);
+}
+
+/** Al abrir la app un día con salida, lo primero que se ve es la hora y el lugar. */
+function elegirInicio() {
+  if (inicioResuelto || !datosAplicacion.asignaciones.length) return;
+  inicioResuelto = true;
+  if (panelActivo === "mapa" && salidasDelDia(datosAplicacion.asignaciones, fechaIsoLocal(HOY)).length) panelActivo = "planificacion";
+}
+["pointerdown", "keydown"].forEach((tipo) => window.addEventListener(tipo, () => { inicioResuelto = true; }, { once: true, capture: true }));
 
 function panelMapa(territorio: Territorio, m: ReturnType<typeof metricasTerritorio>) {
+  return continuar() + fichaMapa(territorio, m);
+}
+
+function fichaMapa(territorio: Territorio, m: ReturnType<typeof metricasTerritorio>) {
+  const admin = esAdmin();
+  if (!territorioMarcado()) return `<div class="map-selection-card map-hint"><p><strong>Elegí un territorio</strong>Tocalo en el mapa o escribí su número arriba.</p></div>`;
+  const propio = pedidoPropio(territorio.id, "Aprobada");
+  const enEspera = !propio && pedidoPropio(territorio.id, "Pendiente");
   const estadoClase = m.estado === "Al dia" ? "current" : m.estado === "Atencion" ? "warning" : "late";
   const campana = datosAplicacion.campanas.find((item) => item.activa);
   const completado = campana?.completados.includes(territorio.id);
-  const puedeEditar = estadoDatos.modo === "local" || usuario?.rol === "administrador";
   const reservadas = datosAplicacion.reservas.filter((item) => item.territorioId === territorio.id && item.hasta >= fechaIsoLocal(HOY)).length;
-  return `${continuar()}<div class="map-selection-card ${tarjetaMinimizada ? "collapsed" : ""}">
-    <button id="toggle-selection-card" class="selection-toggle" aria-label="${tarjetaMinimizada ? "Expandir" : "Minimizar"} ficha">${tarjetaMinimizada ? "⌃" : "⌄"}</button>
+  const salidas = datosAplicacion.asignaciones.filter((a) => a.estado === "Programada" && a.fecha >= fechaIsoLocal(HOY) && territoriosAsignacion(a).includes(territorio.id))
+    .sort((a, b) => `${a.fecha}${a.hora}`.localeCompare(`${b.fecha}${b.hora}`)).slice(0, 2);
+  return `<div class="map-selection-card ${tarjetaMinimizada ? "collapsed" : ""}">
+    <button id="toggle-selection-card" class="selection-toggle" aria-label="${tarjetaMinimizada ? "Expandir" : "Minimizar"} ficha"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
     <div class="selection-color" style="--selection:${colorCategoria[territorio.categoria]}"></div>
-    <div class="selection-main"><h2>Territorio ${territorio.id}</h2><p><i class="status-dot ${estadoClase}"></i>${m.estado}${m.ultima ? ` · hace ${diasDesde(m.ultima.fecha)} días` : " · sin registros"}</p>${m.cuadrasTotal ? `<small class="block-summary">${m.cuadrasCompletadas}/${m.cuadrasTotal} cuadras completadas${reservadas ? ` · ${reservadas} reservadas` : ""}${m.cuadrasRevisar ? " · revisar división" : ""}</small><div class="block-legend"><span><i class="pending"></i>Pendiente</span><span><i class="progress"></i>En curso</span><span><i class="reserved"></i>Reservada</span><span><i class="complete"></i>Completa</span></div>` : ""}</div>
-    <div class="selection-buttons"><button id="share-territory" class="share-action" aria-label="Compartir territorio">${icono("compartir")}</button>${modoCampana && campana ? `<button id="toggle-campaign-complete" class="campaign-complete ${completado ? "done" : ""}" ${puedeEditar ? "" : "disabled"}>${completado ? "✓ Completado" : "Marcar completo"}</button>` : ""}<button id="request-territory" class="request-action">Solicitar</button><button id="view-stats" class="selection-action">Estadísticas <span>→</span></button></div>
-    <button id="route-start" class="route-start" disabled>Iniciar recorrido</button>
+    <div class="selection-main"><h2>Territorio ${territorio.id}</h2>${salidas.length ? `<p class="ficha-salidas">${salidas.map((a) => `<b>${nombreDiaPrograma(a.fecha)} · ${escaparHtml(horaCorta(a.hora))}</b>`).join("")}</p>` : ""}${admin ? `<p><i class="status-dot ${estadoClase}"></i>${m.estado}${m.ultima ? ` · hace ${diasDesde(m.ultima.fecha)} días` : " · sin registros"}</p>` : ""}${m.cuadrasTotal ? `<small class="block-summary">${textoCuadras(m, reservadas)}</small><div class="block-legend"><span><i class="pending"></i>Pendiente</span><span><i class="progress"></i>En curso</span><span><i class="reserved"></i>Reservada</span><span><i class="complete"></i>Completa</span></div>` : ""}</div>
+    <div class="selection-buttons"><button id="share-territory" class="share-action" aria-label="Compartir territorio">${icono("compartir")}<span>Compartir</span></button>${modoCampana && campana ? `<button id="toggle-campaign-complete" class="campaign-complete ${completado ? "done" : ""}">${completado ? "✓ Completado" : "Marcar completo"}</button>` : ""}${propio && !admin ? "" : enEspera && !admin ? '<button data-panel-ficha="propios" class="request-action">Pedido enviado</button>' : `<button id="request-territory" class="request-action ${admin ? "" : "principal"}">Pedir territorio</button>`}${admin ? '<button id="view-stats" class="selection-action">Estadísticas <span>→</span></button>' : ""}</div>
+    <button id="route-start" class="route-start ${admin || propio ? "" : "secondary"}" ${m.cuadrasTotal && capasListas ? "" : "disabled"}>${admin || propio ? "Iniciar recorrido" : "Ver recorrido"}</button>
   </div>`;
+}
+
+function textoCuadras(m: ReturnType<typeof metricasTerritorio>, reservadas: number) {
+  return `${m.cuadrasCompletadas} de ${m.cuadrasTotal} cuadras completadas${reservadas ? ` · ${reservadas} reservadas` : ""}${m.cuadrasRevisar && esAdmin() ? " · revisar división" : ""}`;
+}
+
+function pedidoPropio(territorioId: number, estado: SolicitudTerritorio["estado"]) {
+  const hoy = fechaIsoLocal(HOY);
+  return datosAplicacion.solicitudes.some((item) => item.territorioId === territorioId && item.estado === estado && item.hasta >= hoy
+    && (!firebaseConfigurado || item.solicitadoPorUid === usuario?.uid));
 }
 
 function editorCuadra() {
@@ -301,12 +399,12 @@ function editorCuadra() {
   const historial = progreso?.historial?.slice(-3).reverse() ?? [];
   return `<aside id="block-editor" class="block-editor ${feature ? "" : "hidden"}" aria-live="polite">
     <button id="close-block-editor" class="block-close" aria-label="Cerrar cuadra">×</button>
-    <div><span class="eyebrow">CUADRA SELECCIONADA</span><strong id="block-title">${feature ? `${feature.properties.id} · Territorio ${feature.properties.territorioId}` : "Seleccioná una cuadra"}</strong><small id="block-state">Estado: ${estado}${progreso?.fecha ? ` · ${fechaCorta.format(new Date(`${progreso.fecha}T12:00:00`))}` : ""}</small>${reserva ? `<small class="reservation-note">Reservada hasta ${fechaCorta.format(new Date(`${reserva.hasta}T12:00:00`))}</small>` : ""}</div>
-    <div class="block-state-actions">
-      ${(["Pendiente","En curso","Completada"] as EstadoCuadra[]).map((item)=>`<button data-block-state="${item}" class="${estado===item?"active":""}" ${puedeEditar?"":"disabled"}>${item === "Completada" ? "✓ " : ""}${item}</button>`).join("")}
-    </div>
-    ${historial.length ? `<div class="block-history"><span>Actividad reciente</span>${historial.map((item)=>`<small>${item.estado} · ${fechaCorta.format(new Date(`${item.fecha}T12:00:00`))}</small>`).join("")}</div>` : ""}
-    ${!puedeEditar && estadoDatos.modo === "firebase" ? '<p class="block-locked">Solo quien tiene la reserva o un administrador puede cambiarla.</p>' : ""}
+    <div><strong id="block-title">${feature ? `Cuadra ${feature.properties.numero} · Territorio ${feature.properties.territorioId}` : "Seleccioná una cuadra"}</strong><small id="block-state">Estado: ${estado}${progreso?.fecha ? ` · ${fechaCorta.format(new Date(`${progreso.fecha}T12:00:00`))}` : ""}</small>${reserva ? `<small class="reservation-note">Reservada hasta ${fechaCorta.format(new Date(`${reserva.hasta}T12:00:00`))}</small>` : ""}</div>
+    ${puedeEditar ? `<div class="block-state-actions">
+      ${(["Pendiente","En curso","Completada"] as EstadoCuadra[]).map((item)=>`<button data-block-state="${item}" class="${estado===item?"active":""}">${item === "Completada" ? "✓ " : ""}${item}</button>`).join("")}
+    </div>` : ""}
+    ${historial.length && esAdmin() ? `<div class="block-history"><span>Actividad reciente</span>${historial.map((item)=>`<small>${item.estado} · ${fechaCorta.format(new Date(`${item.fecha}T12:00:00`))}</small>`).join("")}</div>` : ""}
+    ${feature && !puedeEditar ? `<p class="block-locked">${reserva ? "Otra persona tiene reservada esta cuadra." : "Para marcar esta cuadra, primero pedí el territorio."}</p>` : ""}
   </aside>`;
 }
 
@@ -315,37 +413,24 @@ function enfocarTerritorio(id:number) {
   const feature=geometriasTerritorios?.features?.find((item:any)=>Number(item.properties?.id)===id);
   if(!territorio||!mapa||!feature) return;
   seleccionado=id;
-  const metrica=metricasTerritorio(territorio);
-  const estadoClase=metrica.estado==="Al dia"?"current":metrica.estado==="Atencion"?"warning":"late";
-  const heading=document.querySelector<HTMLElement>(".selection-main h2");
-  const status=document.querySelector<HTMLElement>(".selection-main p");
-  const color=document.querySelector<HTMLElement>(".selection-color");
-  const campaignButton=document.querySelector<HTMLButtonElement>("#toggle-campaign-complete");
-  const blockSummary=document.querySelector<HTMLElement>(".block-summary");
-  const iniciar = document.querySelector<HTMLButtonElement>("#route-start");
-  if (iniciar) iniciar.disabled = !metrica.cuadrasTotal || !mapa.getLayer("cuadras-fill");
-  if(heading) heading.textContent=`Territorio ${id}`;
-  if(status) status.innerHTML=`<i class="status-dot ${estadoClase}"></i>${metrica.estado}${metrica.ultima?` · ultima salida hace ${diasDesde(metrica.ultima.fecha)} dias`:" · sin registros"}`;
-  color?.style.setProperty("--selection",colorCategoria[territorio.categoria]);
-  if(campaignButton){const completa=datosAplicacion.campanas.find((item)=>item.activa)?.completados.includes(id);campaignButton.textContent=completa?"✓ Completado":"Marcar completo";campaignButton.classList.toggle("done",Boolean(completa));}
-  if(blockSummary)blockSummary.textContent=`${metrica.cuadrasCompletadas}/${metrica.cuadrasTotal} cuadras completadas${metrica.cuadrasRevisar?" · revisar división":""}`;
-  mapa.setPaintProperty("territorios-fill","fill-opacity",modoCampana?["case",["==",["get","id"],id],.52,.34]:["case",["==",["get","id"],id],.34,.12]);
-  mapa.setPaintProperty("territorios-line","line-width",["case",["==",["get","id"],id],4,2]);
-  mapa.setPaintProperty("territorios-line","line-opacity",["case",["==",["get","id"],id],1,.82]);
-  mapa.setFilter("territorios-selected",["==",["get","id"],id]);
-  ["cuadras-fill","cuadras-line","cuadras-labels"].forEach((layer)=>{if(mapa?.getLayer(layer))mapa.setFilter(layer,["==",["get","territorioId"],id]);});
+  territorioElegido=true;
+  const ficha=document.querySelector<HTMLElement>(".map-selection-card");
+  if(ficha){ficha.outerHTML=fichaMapa(territorio,metricasTerritorio(territorio));bindFicha();}
+  const dialogoSolicitud=document.querySelector<HTMLDialogElement>("#request-dialog");
+  if(dialogoSolicitud&&!dialogoSolicitud.open){dialogoSolicitud.outerHTML=modalSolicitud();bindSolicitud();}
+  pintarMapa();
   cuadraSeleccionada=null;
   document.querySelector("#block-editor")?.classList.add("hidden");
   const points=feature.geometry.coordinates[0] as number[][];
   const bounds=points.reduce((result,point)=>result.extend(point as [number,number]),new LngLatBounds(points[0] as [number,number],points[0] as [number,number]));
   const mobile=window.innerWidth<=760;
-  mapa.fitBounds(bounds,{padding:recorrido?{top:80,right:30,bottom:180,left:30}:mobile?{top:115,right:34,bottom:tarjetaMinimizada?150:270,left:34}:{top:125,right:90,bottom:130,left:285},maxZoom:17,duration:720,essential:true});
+  mapa.fitBounds(bounds,{padding:recorrido?{top:80,right:30,bottom:180,left:30}:mobile?{top:document.querySelector(".cartel-salida")&&tarjetaMinimizada?200:115,right:34,bottom:tarjetaMinimizada?150:270,left:34}:{top:90,right:90,bottom:250,left:285},maxZoom:17,duration:720,essential:true});
   const url=new URL(location.href);url.searchParams.set("t",String(id));history.replaceState({},"",url);
 }
 
 function panelTerritorio(territorio: Territorio, m: ReturnType<typeof metricasTerritorio>) {
   const estadoClase = m.estado === "Al dia" ? "current" : m.estado === "Atencion" ? "warning" : "late";
-  const puedeEditar = estadoDatos.modo === "local" || usuario?.rol === "administrador";
+  const puedeEditar = esAdmin();
   return `<div class="detail-head"><div><span class="eyebrow">DETALLE ACTUAL</span><h2>Territorio ${territorio.id}</h2></div><span class="category-badge" style="--badge:${colorCategoria[territorio.categoria]}"><i></i>${territorio.categoria}</span></div>
     <div class="attention-card ${estadoClase}"><div><span>Estado de atencion</span><strong>${m.estado}</strong><small>${m.ultima ? `Ultima salida hace ${diasDesde(m.ultima.fecha)} dias` : "No hay registros"}</small></div><i class="attention-light"></i></div>
     <div class="coverage-card"><div class="coverage-copy"><span>Cobertura actual</span><strong>${m.cobertura}%</strong><small>${m.coberturaFuente === "cuadras" ? `${m.cuadrasCompletadas} de ${m.cuadrasTotal} cuadras completas${m.cuadrasRevisar ? " · división a revisar" : ""}` : "Estimación de las salidas del mes"}</small></div><div class="ring" style="--value:${m.cobertura * 3.6}deg;--ring:${colorCategoria[territorio.categoria]}"><span>${m.cobertura}</span></div></div>
@@ -355,17 +440,26 @@ function panelTerritorio(territorio: Territorio, m: ReturnType<typeof metricasTe
     <p class="data-warning">Se guardan cantidades agregadas, no nombres de publicadores.</p>`;
 }
 
-function tarjetaHoy(a: Asignacion) {
+function horaCorta(hora: string) { return hora.replace(/^0(?=\d)/, ""); }
+
+function tarjetaSalida(a: Asignacion, conDia: boolean) {
+  const esHoy = a.fecha === fechaIsoLocal(HOY);
   const punto = a.puntoEncuentro.trim();
   const destino = encodeURIComponent(punto + ", San Francisco, Córdoba, Argentina");
   const enlace = /iPhone|iPad/i.test(navigator.userAgent)
     ? "https://maps.apple.com/?daddr=" + destino
     : "https://www.google.com/maps/dir/?api=1&destination=" + destino;
-  return `<article class="today-card">
-    <strong>Hoy · ${escaparHtml(a.hora)} · ${escaparHtml(a.grupo || tipoAsignacion(a))}</strong>
-    <p>${escaparHtml(punto || "Punto a confirmar")}</p>
-    <div>${territoriosAsignacion(a).map(id => `<button data-walk="${id}">Recorrer T${id}</button>`).join("")}
-    ${punto ? `<a href="${enlace}" target="_blank" rel="noopener noreferrer">Cómo llegar ↗</a>` : ""}</div>
+  const ids = [...territoriosAsignacion(a)].sort((x, y) => x - y);
+  const [dia, fecha] = fechaLarga(a.fecha).split(", ");
+  return `${conDia ? `<h3 class="salida-dia"><span>${dia}</span>${esHoy ? "<b>Hoy</b>" : ""}<time datetime="${a.fecha}">${fecha ?? ""}</time></h3>` : ""}
+  <article class="today-card ${esHoy ? "" : "upcoming"}">
+    <div class="salida-cuerpo"><b class="salida-hora">${escaparHtml(horaCorta(a.hora))}</b><div>
+      <strong>${escaparHtml(punto || "Lugar a confirmar")}</strong>
+      ${a.encargado ? `<p>Encargado: ${escaparHtml(a.encargado)}</p>` : ""}
+      ${a.grupo ? `<p>${escaparHtml(a.grupo)}</p>` : ""}
+      ${ids.length ? `<p>${ids.length === 1 ? "Territorio" : "Territorios"} ${ids.join(", ")}</p>` : ""}</div></div>
+    <div class="salida-acciones">${territoriosAsignacion(a).map(id => esHoy ? `<button data-walk="${id}">Recorrer territorio ${id}</button>` : "").join("")}${!esHoy && salidasDelMapa().some((s) => s.id === a.id) ? `<button data-ver-salida="${escaparHtml(a.id)}">Ver en el mapa</button>` : ""}
+    ${punto ? `<a href="${enlace}" target="_blank" rel="noopener noreferrer">Cómo llegar</a>` : ""}</div>
   </article>`;
 }
 
@@ -373,13 +467,13 @@ function panelPlanificacion() {
   const hoy = salidasDelDia(datosAplicacion.asignaciones, fechaIsoLocal(HOY));
   const proximas = [...datosAplicacion.asignaciones].filter((item) => item.estado === "Programada" && item.fecha > fechaIsoLocal(HOY)).sort((a,b) => `${a.fecha}${a.hora}`.localeCompare(`${b.fecha}${b.hora}`)).slice(0,4);
   const finalizadas = [...datosAplicacion.asignaciones].filter((item) => item.estado === "Completada").sort((a,b) => (b.completadaEn??b.fecha).localeCompare(a.completadaEn??a.fecha)).slice(0,3);
-  const puedeEditar = estadoDatos.modo === "local" || usuario?.rol === "administrador";
-  return `<div class="detail-head"><div><h2>Salidas</h2></div><button id="open-program" class="print-button">Ver programa</button></div>
-    ${hoy.length ? hoy.map(tarjetaHoy).join("") : '<p class="empty">Hoy no hay salidas programadas.</p>'}
-    <div class="section-title"><span>Próximas salidas</span><button id="new-assignment" ${puedeEditar ? "" : "disabled"}>+ Nueva salida</button></div>
-    <div class="assignment-list">${proximas.map(tarjetaAsignacion).join("") || '<p class="empty">No hay asignaciones próximas.</p>'}</div>
-    ${finalizadas.length?`<div class="section-title"><span>Finalizadas recientemente</span></div><div class="assignment-list completed-list">${finalizadas.map(tarjetaAsignacion).join("")}</div>`:""}
-    ${pendientes()}`;
+  const puedeEditar = esAdmin();
+  return `<div class="detail-head"><div><h2>Salidas</h2></div><button id="open-program" class="print-button">Ver la semana</button></div>
+    ${hoy.length ? hoy.map((a, i) => tarjetaSalida(a, i === 0)).join("") : '<p class="empty">Hoy no hay salidas programadas.</p>'}
+    <div class="section-title"><span>Próximas salidas</span>${puedeEditar ? '<button id="new-assignment">+ Nueva salida</button>' : ""}</div>
+    <div class="assignment-list">${proximas.map((a, i) => puedeEditar ? tarjetaAsignacion(a) : tarjetaSalida(a, a.fecha !== proximas[i - 1]?.fecha)).join("") || '<p class="empty">Todavía no hay próximas salidas cargadas.</p>'}</div>
+    ${puedeEditar&&finalizadas.length?`<div class="section-title"><span>Finalizadas recientemente</span></div><div class="assignment-list completed-list">${finalizadas.map(tarjetaAsignacion).join("")}</div>`:""}
+    ${puedeEditar ? pendientes() : ""}`;
 }
 
 function pendientes() {
@@ -390,25 +484,29 @@ function pendientes() {
 }
 
 function panelPropios() {
-  const puedeSolicitar = estadoDatos.modo === "local" || firebaseConfigurado;
-  const solicitudes = datosAplicacion.solicitudes.filter(s => estadoDatos.modo === "local" || s.solicitadoPorUid === usuario?.uid)
+  const falta = firebaseConfigurado && !usuario;
+  const solicitudes = datosAplicacion.solicitudes.filter(s => !firebaseConfigurado || s.solicitadoPorUid === usuario?.uid)
     .sort((a,b) => b.creadoEn.localeCompare(a.creadoEn));
   return `<div class="detail-head"><h2>Mis territorios</h2></div>
-    ${firebaseConfigurado && !usuario ? '<button class="login-callout" data-login><b class="google-mark" aria-hidden="true">G</b><span><strong>Ingresar con Google</strong></span><i>→</i></button>' : ""}
+    ${falta ? '<p class="panel-help">Ingresá con tu cuenta de Google para pedir un territorio y ver los que tenés.</p><button class="login-callout" data-login><b class="google-mark" aria-hidden="true">G</b><span><strong>Ingresar con Google</strong></span><i>→</i></button>' : ""}
     ${continuar()}
-    <div class="section-title"><span>Solicitudes personales</span><button id="request-from-planning" ${puedeSolicitar ? "" : "disabled"}>+ Solicitar T${seleccionado}</button></div>
-    <div class="request-list">${solicitudes.map(s => {
+    ${falta ? "" : `<div class="request-list">${solicitudes.map(s => {
       const avance = resumenCuadras(s.cuadraIds, datosAplicacion.progresoCuadras, inicioCobertura());
       return tarjetaSolicitud(s) + (s.estado === "Aprobada" && s.hasta >= fechaIsoLocal(HOY)
-        ? `<button class="walk-link" data-walk="${s.territorioId}">Recorrer T${s.territorioId} · ${avance.completas}/${s.cuadraIds.length} cuadras</button>` : "");
-    }).join("") || '<p class="empty">Sin solicitudes.</p>'}</div>`;
+        ? `<button class="walk-link" data-walk="${s.territorioId}">Recorrer territorio ${s.territorioId} · ${avance.completas} de ${s.cuadraIds.length} cuadras</button>` : "");
+    }).join("") || '<p class="empty">Todavía no pediste ningún territorio.</p>'}</div>
+    ${territorioMarcado() && !pedidoPropio(seleccionado, "Pendiente") && !pedidoPropio(seleccionado, "Aprobada") ? `<button id="request-from-planning" class="walk-link">Pedir el territorio ${seleccionado}</button>` : ""}
+    <button data-panel="mapa" class="walk-link secondary">Elegir ${territorioMarcado() ? "otro" : "un territorio"} en el mapa</button>`}`;
 }
 
 function panelMas() {
   const campana = datosAplicacion.campanas.find((item) => item.activa);
   const porcentajeCampana = campana ? Math.round(campana.completados.length / Math.max(1, campana.territorioIds.length) * 100) : 0;
-  const puedeEditar = estadoDatos.modo === "local" || usuario?.rol === "administrador";
-  return `<div class="detail-head"><h2>Más</h2></div>
+  const puedeEditar = esAdmin();
+  return `<div class="detail-head"><h2>Administrar</h2></div>
+    <h3 class="group-label">Pedidos de territorio</h3>
+    <div class="request-list">${datosAplicacion.solicitudes.filter(s=>["Pendiente","Aprobada"].includes(s.estado)).sort((a,b)=>b.estado.localeCompare(a.estado)).map(tarjetaSolicitud).join("") || '<p class="empty">No hay pedidos activos.</p>'}</div>
+    <h3 class="group-label">Informes</h3>
     <div class="more-list"><button data-panel="estadisticas">Estadísticas · T${seleccionado} →</button>
     <button data-panel="informe">Informe mensual →</button></div>
     <h3 class="group-label">Campañas</h3>
@@ -417,8 +515,7 @@ function panelMas() {
       <h3 class="group-label">Administración</h3>
       <div class="more-list"><button id="open-program">Gestionar programa →</button>
       <button id="new-record-inline">Registrar salida →</button></div>
-      <h3 class="group-label">Solicitudes</h3>
-      <div class="request-list">${datosAplicacion.solicitudes.filter(s=>["Pendiente","Aprobada"].includes(s.estado)).map(tarjetaSolicitud).join("") || "Sin solicitudes activas"}</div>` : ""}`;
+` : ""}`;
 }
 
 function tarjetaAsignacion(asignacion: Asignacion) {
@@ -430,16 +527,19 @@ function tarjetaAsignacion(asignacion: Asignacion) {
 }
 
 function tarjetaSolicitud(solicitud: SolicitudTerritorio) {
-  const admin = estadoDatos.modo === "local" || usuario?.rol === "administrador";
-  const propia = estadoDatos.modo === "local" || solicitud.solicitadoPorUid === usuario?.uid;
+  const admin = esAdmin();
+  const propia = !firebaseConfigurado || solicitud.solicitadoPorUid === usuario?.uid;
   const privada = admin || propia;
+  const estados: Partial<Record<SolicitudTerritorio["estado"], string>> = { Pendiente: "Esperando respuesta", Aprobada: "Aprobado", Completada: "Terminado", Cancelada: "Cancelado", Rechazada: "No aprobado" };
   return `<article class="request-card">
-    <div class="request-card-head"><div><strong>Territorio ${solicitud.territorioId}</strong><small>${solicitud.alcance} · ${solicitud.cuadraIds.length} cuadras</small></div><span class="request-status ${solicitud.estado.toLowerCase()}">${solicitud.estado}</span></div>
+    <div class="request-card-head"><div><strong>Territorio ${solicitud.territorioId}</strong><small>${solicitud.alcance} · ${solicitud.cuadraIds.length} cuadras</small></div><span class="request-status ${solicitud.estado.toLowerCase()}">${admin ? solicitud.estado : estados[solicitud.estado] ?? solicitud.estado}</span></div>
     <p>${formatearRango(solicitud.desde, solicitud.hasta)} · ${solicitud.modalidad}${privada && solicitud.aliasPrivado ? ` · ${escaparHtml(solicitud.aliasPrivado)}` : ""}</p>
     ${privada && solicitud.observacion ? `<small class="request-note">${escaparHtml(solicitud.observacion)}</small>` : ""}
     ${admin && solicitud.estado === "Pendiente" ? `<div class="request-actions"><button data-request-reject="${solicitud.id}">Rechazar</button><button data-request-approve="${solicitud.id}">Aprobar</button></div>` : ""}
-    ${(admin || propia) && solicitud.estado === "Aprobada" ? `<div class="request-actions"><button data-request-close="Cancelada" data-request-id="${solicitud.id}">Cancelar</button><button data-request-close="Completada" data-request-id="${solicitud.id}">Finalizar</button></div>` : ""}
-    ${propia && solicitud.estado === "Pendiente" && !admin ? `<div class="request-actions"><button data-request-close="Cancelada" data-request-id="${solicitud.id}">Cancelar solicitud</button></div>` : ""}
+    ${(admin || propia) && solicitud.estado === "Aprobada" ? `<div class="request-actions"><button data-request-close="Cancelada" data-request-id="${solicitud.id}">${admin ? "Cancelar" : "Devolver sin terminar"}</button><button data-request-close="Completada" data-request-id="${solicitud.id}">${admin ? "Finalizar" : "Ya lo terminé"}</button></div>` : ""}
+    ${propia && solicitud.estado === "Pendiente" && !admin ? `<div class="request-actions"><button data-request-close="Cancelada" data-request-id="${solicitud.id}">Cancelar pedido</button></div>` : ""}
+    ${admin && solicitud.estado === "Aprobada" ? `<a class="whatsapp" target="_blank" rel="noopener noreferrer" href="${escaparHtml(enlaceWhatsApp(`Hola, ya tenés asignado el territorio ${solicitud.territorioId} hasta el ${fechaLarga(solicitud.hasta).toLowerCase()}. Podés verlo acá:`, solicitud.territorioId))}">Avisar por WhatsApp</a>` : ""}
+    ${!admin && propia && solicitud.estado === "Pendiente" ? `<a class="whatsapp" target="_blank" rel="noopener noreferrer" href="${escaparHtml(enlaceWhatsApp(`Hola, pedí el territorio ${solicitud.territorioId} en la aplicación. ¿Me lo podés aprobar?`))}">Avisar al administrador por WhatsApp</a>` : ""}
   </article>`;
 }
 
@@ -448,7 +548,7 @@ function panelInforme(g: ReturnType<typeof datosGlobales>) {
   const apoyoAnt = promedio(participantes(g.anteriores));
   const nombreAnterior = new Intl.DateTimeFormat("es-AR", { month: "long" }).format(new Date(HOY.getFullYear(), HOY.getMonth()-1, 1));
   const config = configuracionCobertura();
-  const puedeConfigurar = estadoDatos.modo === "local" || usuario?.rol === "administrador";
+  const puedeConfigurar = esAdmin();
   return `<div class="detail-head"><div><span class="eyebrow">RESUMEN CONGREGACIONAL</span><h2>${mesNombre.format(HOY)}</h2></div><button id="print-report" class="print-button">Imprimir</button></div>
     <div class="report-hero"><span>Cobertura territorial</span><strong>${g.territoriosMes}<small>/96</small></strong><div class="report-progress"><i style="width:${g.cobertura}%"></i></div><p>${g.cobertura}% de los territorios tuvo al menos una salida este mes.</p></div>
     <div class="report-grid"><article><span>Salidas</span><strong>${g.actuales.length}</strong><small>${diferencia(g.actuales.length,salidasAnt)}% vs. ${nombreAnterior}</small></article><article><span>Participaciones</span><strong>${g.hermanos || "—"}</strong><small>suma de asistentes por salida</small></article><article><span>Apoyo promedio</span><strong>${g.apoyo || "—"}</strong><small>${g.apoyo && apoyoAnt ? `${diferencia(g.apoyo,apoyoAnt)}% vs. ${nombreAnterior}` : "Solo salidas con asistencia"}</small></article></div>
@@ -497,58 +597,56 @@ function bindBlockEditor() {
   }));
 }
 
-function configurarPerspectiva(map: Map) {
-  const boton = document.querySelector<HTMLButtonElement>("#map-dimension")!;
-  const actualizar = () => {
-    const modo = map.getPitch() > 0 ? "2D" : "3D";
-    boton.textContent = modo;
-    boton.title = "Cambiar a vista " + modo;
-    boton.setAttribute("aria-label", boton.title);
-  };
-  actualizar();
-  map.on("pitchend", actualizar);
+function actualizarBotonPerspectiva() {
+  const boton = document.querySelector<HTMLButtonElement>("#map-dimension");
+  if (!boton || !mapa) return;
+  const modo = mapa.getPitch() > 0 ? "2D" : "3D";
+  boton.textContent = modo;
+  boton.title = "Cambiar a vista " + modo;
+  boton.setAttribute("aria-label", boton.title);
   boton.onclick = () => {
-    const plano = map.getPitch() > 0;
-    map.easeTo({
-      pitch: plano ? 0 : 55,
-      bearing: plano ? 0 : map.getBearing(),
-      duration: 550,
-    });
+    if (!mapa) return;
+    const plano = mapa.getPitch() > 0;
+    mapa.easeTo({ pitch: plano ? 0 : 55, bearing: plano ? 0 : mapa.getBearing(), duration: 550 });
   };
-  map.once("load", () => {
-    const edificios = map.getStyle().layers.find(layer =>
-      layer.type === "fill" && layer["source-layer"] === "building"
-    );
-    if (edificios?.type !== "fill") return;
-    map.addLayer({
-      id: "edificios-3d",
-      type: "fill-extrusion",
-      source: edificios.source,
-      "source-layer": "building",
-      minzoom: 15,
-      layout: { visibility: map.getPitch() > 0 ? "visible" : "none" },
-      paint: {
-        "fill-extrusion-color": "#c4c8c5",
-        "fill-extrusion-height": ["to-number", ["get", "render_height"], 4],
-        "fill-extrusion-base": ["to-number", ["get", "render_min_height"], 0],
-        "fill-extrusion-opacity": 0.65,
-      },
-    });
-    map.on("pitchend", () => {
-      map.setLayoutProperty("edificios-3d", "visibility", map.getPitch() > 0 ? "visible" : "none");
-    });
-  });
 }
 
+function agregarEdificios(map: Map) {
+  const edificios = map.getStyle().layers.find(layer => layer.type === "fill" && layer["source-layer"] === "building");
+  if (edificios?.type !== "fill") return;
+  map.addLayer({
+    id: "edificios-3d",
+    type: "fill-extrusion",
+    source: edificios.source,
+    "source-layer": "building",
+    minzoom: 15,
+    layout: { visibility: map.getPitch() > 0 ? "visible" : "none" },
+    paint: {
+      "fill-extrusion-color": "#c4c8c5",
+      "fill-extrusion-height": ["to-number", ["get", "render_height"], 4],
+      "fill-extrusion-base": ["to-number", ["get", "render_min_height"], 0],
+      "fill-extrusion-opacity": 0.65,
+    },
+  });
+  map.on("pitchend", () => map.setLayoutProperty("edificios-3d", "visibility", map.getPitch() > 0 ? "visible" : "none"));
+}
+
+/** El mapa se crea una sola vez; en cada render se vuelve a ubicar el mismo y se actualizan sus colores. */
 function iniciarMapa(visibles: Territorio[]) {
-  const limites = new LngLatBounds([GEO_BOUNDS.west,GEO_BOUNDS.south],[GEO_BOUNDS.east,GEO_BOUNDS.north]);
-  mapa = new Map({
+  idsVisibles = new Set(visibles.map((t) => t.id));
+  if (mapa) {
+    document.querySelector("#territory-map")!.replaceWith(mapa.getContainer());
+    mapa.resize();
+    actualizarBotonPerspectiva();
+    actualizarCapas();
+    return;
+  }
+  capasListas = false;
+  const nuevo = new Map({
     container:"territory-map",
     style:"https://tiles.openfreemap.org/styles/positron",
-    center:vistaMapa.centro,
-    zoom:vistaMapa.zoom,
-    pitch:vistaMapa.pitch,
-    bearing:vistaMapa.bearing,
+    center:[-62.10888, -31.41975],
+    zoom:14,
     minZoom:11,
     maxZoom:20,
     maxBounds:[[GEO_BOUNDS.west-.025,GEO_BOUNDS.south-.02],[GEO_BOUNDS.east+.025,GEO_BOUNDS.north+.02]],
@@ -559,103 +657,243 @@ function iniciarMapa(visibles: Territorio[]) {
     doubleClickZoom:true,
     cooperativeGestures:false,
   });
-  configurarPerspectiva(mapa);
-  mapa.addControl(new NavigationControl({showCompass:true,visualizePitch:true}),"bottom-right");
+  mapa = nuevo;
+  nuevo.addControl(new NavigationControl({showCompass:true,visualizePitch:true}),"bottom-right");
   controlUbicacion = new GeolocateControl({positionOptions:{enableHighAccuracy:true},trackUserLocation:true,showUserLocation:true,showAccuracyCircle:true});
-  mapa.addControl(controlUbicacion,"bottom-right");
-  const idsVisibles = new Set(visibles.map(t=>t.id));
-  const mapaActual = mapa;
-  mapa.on("load",async()=>{
-    if (!mapa) return;
+  controlUbicacion.on("trackuserlocationstart",()=>{siguiendoUbicacion=true;});
+  controlUbicacion.on("trackuserlocationend",()=>{siguiendoUbicacion=false;});
+  controlUbicacion.on("error",()=>{siguiendoUbicacion=false;if(recorrido)avisoRecorrido("GPS no disponible. Podés seguir usando el mapa.");});
+  nuevo.addControl(controlUbicacion,"bottom-right");
+  nuevo.on("pitchend",actualizarBotonPerspectiva);
+  actualizarBotonPerspectiva();
+  nuevo.on("load",async()=>{
     try {
       const response=await fetch(`${import.meta.env.BASE_URL}territorios.geojson`);
       if(!response.ok) throw new Error("GeoJSON no disponible");
       const original=await response.json();
-      if (mapa !== mapaActual) return;
+      if (mapa !== nuevo) return;
       geometriasTerritorios=original;
-      const campana=datosAplicacion.campanas.find((item)=>item.activa);
-      const features=original.features.filter((feature:any)=>idsVisibles.has(Number(feature.properties?.id))).map((feature:any)=>{
-        const id=Number(feature.properties.id);
-        const territorio=territorios.find(item=>item.id===id)!;
-        const metrica=metricasTerritorio(territorio);
-        const statusColor=metrica.estado==="Al dia"?"#48a365":metrica.estado==="Atencion"?"#dfa72f":"#bd4037";
-        const campanaEstado=!campana||!campana.territorioIds.includes(id)?"fuera":campana.completados.includes(id)?"completo":"pendiente";
-        return {...feature,properties:{...feature.properties,id,color:colorCategoria[territorio.categoria],statusColor,campanaEstado}};
-      });
-      const centros={type:"FeatureCollection",features:features.map((feature:any)=>{
-        const points=feature.geometry.coordinates[0];
-        const xs=points.map((point:number[])=>point[0]);
-        const ys=points.map((point:number[])=>point[1]);
-        const center=[(Math.min(...xs)+Math.max(...xs))/2,(Math.min(...ys)+Math.max(...ys))/2];
-        return {type:"Feature",properties:feature.properties,geometry:{type:"Point",coordinates:center}};
-      })};
-      mapa.addSource("territorios",{type:"geojson",data:{type:"FeatureCollection",features}});
-      mapa.addSource("centros",{type:"geojson",data:centros as any});
-      mapa.addLayer({id:"territorios-fill",type:"fill",source:"territorios",paint:{
-        "fill-color":modoCampana?["match",["get","campanaEstado"],"completo","#35a768","pendiente","#f0a52b","#a7aaa4"]:["get","color"],
-        "fill-opacity":modoCampana?["case",["==",["get","id"],seleccionado],.52,.34]:["case",["==",["get","id"],seleccionado],.34,.12],
-      }});
-      mapa.addLayer({id:"territorios-line",type:"line",source:"territorios",paint:{
-        "line-color":["get","color"],
-        "line-width":["case",["==",["get","id"],seleccionado],4,2],
-        "line-opacity":["case",["==",["get","id"],seleccionado],1,.82],
-      }});
-      mapa.addLayer({id:"territorios-selected",type:"line",source:"territorios",filter:["==",["get","id"],seleccionado],paint:{
-        "line-color":"#147cff","line-width":7,"line-opacity":.42,"line-blur":2,
-      }});
-      mapa.addLayer({id:"territorios-labels",type:"symbol",source:"centros",layout:{
-        "text-field":["to-string",["get","id"]],"text-font":["Noto Sans Bold"],"text-size":["interpolate",["linear"],["zoom"],12,11,16,14,19,17],"text-allow-overlap":true,
-      },paint:{"text-color":"#141615","text-halo-color":"rgba(255,255,255,.96)","text-halo-width":2.2}});
-      mapa.addLayer({id:"territorios-status",type:"circle",source:"centros",paint:{
-        "circle-radius":["interpolate",["linear"],["zoom"],12,2.5,17,4],"circle-color":["get","statusColor"],"circle-stroke-color":"#fff","circle-stroke-width":1.5,"circle-translate":[10,-10],
-      }});
-      const blocksData=cuadrasConEstado();
-      if(blocksData){
-        mapa.addSource("cuadras",{type:"geojson",data:blocksData as any});
-        const blockFilter=["==",["get","territorioId"],seleccionado] as any;
-        mapa.addLayer({id:"cuadras-fill",type:"fill",source:"cuadras",minzoom:14.6,filter:blockFilter,paint:{
-          "fill-color":["case",["get","reservada"],"#7566d5",["match",["get","estado"],"Completada","#35a768","En curso","#f0a52b","#ffffff"]],
-          "fill-opacity":["case",["get","reservada"],.48,["match",["get","estado"],"Completada",.5,"En curso",.5,.25]],
-        }});
-        mapa.addLayer({id:"cuadras-line",type:"line",source:"cuadras",minzoom:14.2,filter:blockFilter,paint:{
-          "line-color":["case",["get","reservada"],"#4f3eb6",["match",["get","estado"],"Completada","#247a49","En curso","#a86c0b","#52605a"]],"line-width":2,"line-dasharray":[2,1],"line-opacity":.9,
-        }});
-        mapa.addLayer({id:"cuadras-labels",type:"symbol",source:"cuadras",minzoom:15.2,filter:blockFilter,layout:{
-          "text-field":["concat","C",["to-string",["get","numero"]]],"text-font":["Noto Sans Bold"],"text-size":11,"text-allow-overlap":false,
-        },paint:{"text-color":"#25302a","text-halo-color":"rgba(255,255,255,.95)","text-halo-width":2}});
-        mapa.on("click","cuadras-fill",(event:any)=>{const id=String(event.features?.[0]?.properties?.id||"");if (!id) return;
-          if (recorrido) void marcarPaso(id, Number(event.features[0].properties.numero));
-          else mostrarEditorCuadra(id);});
-        mapa.on("mouseenter","cuadras-fill",()=>{if(mapa)mapa.getCanvas().style.cursor="pointer";});
-        mapa.on("mouseleave","cuadras-fill",()=>{if(mapa)mapa.getCanvas().style.cursor="";});
-        const iniciar = document.querySelector<HTMLButtonElement>("#route-start");
-        if (iniciar) iniciar.disabled = !blocksData.features.some((f:any) => Number(f.properties.territorioId) === seleccionado);
-        if(cuadraSeleccionada)setTimeout(()=>mostrarEditorCuadra(cuadraSeleccionada!),0);
-      }
-      const seleccionar=(event:any)=>{if(recorrido)return;if(mapa?.getLayer("cuadras-fill")&&mapa.queryRenderedFeatures(event.point,{layers:["cuadras-fill"]}).length)return;const id=Number(event.features?.[0]?.properties?.id);if(id)enfocarTerritorio(id);};
-      mapa.on("click","territorios-fill",seleccionar);
-      mapa.on("mouseenter","territorios-fill",()=>{if(mapa)mapa.getCanvas().style.cursor="pointer";});
-      mapa.on("mouseleave","territorios-fill",()=>{if(mapa)mapa.getCanvas().style.cursor="";});
+      agregarEdificios(nuevo);
+      crearCapas(nuevo);
+      capasListas=true;
+      actualizarCapas();
+      const iniciar = document.querySelector<HTMLButtonElement>("#route-start");
+      if (iniciar) iniciar.disabled = !metricasTerritorio(territorios.find((t) => t.id === seleccionado)!).cuadrasTotal;
+      if(cuadraSeleccionada) mostrarEditorCuadra(cuadraSeleccionada);
+      atenderPendientes();
     } catch(error) {
       console.error("No se pudieron cargar los territorios",error);
     }
-    if (!mapaInicializado&&mapa) {
-      const mobile=window.innerWidth<=760;
-      const padding=panelActivo==="mapa"
-        ? (mobile?{top:90,right:35,bottom:210,left:35}:{top:85,right:75,bottom:115,left:285})
-        : 30;
-      mapa.fitBounds(limites,{padding,duration:0});
-      mapa.setZoom(mapa.getZoom()-.7);
-      mapaInicializado=true;
-      if(!inicioPendiente && territorioEnUrl>=1&&territorioEnUrl<=96) enfocarTerritorio(territorioEnUrl);
-    }
-    if (inicioPendiente && geometriasCuadras && mapa === mapaActual) {
-      inicioPendiente = null;
-      if (mapa.getLayer("cuadras-fill") && geometriasCuadras.features.some((f:any)=>Number(f.properties.territorioId)===seleccionado)) iniciarRecorrido();
-      else mostrarError(new Error("No hay cuadras disponibles para este territorio."));
-    }
   });
-  mapa.on("moveend",()=>{ if(mapa){const center=mapa.getCenter();vistaMapa={centro:[center.lng,center.lat],zoom:mapa.getZoom(),pitch:mapa.getPitch(),bearing:mapa.getBearing()};} });
+}
+
+// Si el mapa no llegó a cargar por falta de conexión, se intenta de nuevo al recuperarla.
+window.addEventListener("online", () => {
+  if (!mapa || capasListas) return;
+  mapa.remove();
+  mapa = null;
+  renderDesdeDatos();
+});
+
+function crearCapas(map: Map) {
+  const vacio = { type:"FeatureCollection", features:[] } as any;
+  ["territorios","centros","cuadras"].forEach((id)=>map.addSource(id,{type:"geojson",data:vacio}));
+  map.addLayer({id:"territorios-fill",type:"fill",source:"territorios"});
+  map.addLayer({id:"territorios-line",type:"line",source:"territorios"});
+  map.addLayer({id:"territorios-selected",type:"line",source:"territorios",paint:{
+    "line-color":"#147cff","line-width":7,"line-opacity":.42,"line-blur":2,
+  }});
+  map.addLayer({id:"territorios-labels",type:"symbol",source:"centros",layout:{
+    "text-field":["to-string",["get","id"]],"text-font":["Noto Sans Bold"],"text-size":["interpolate",["linear"],["zoom"],12,11,16,14,19,17],"text-allow-overlap":true,
+  },paint:{"text-color":"#141615","text-halo-color":"rgba(255,255,255,.96)","text-halo-width":2.2}});
+  map.addLayer({id:"territorios-status",type:"circle",source:"centros",layout:{visibility:"none"},paint:{
+    "circle-radius":["interpolate",["linear"],["zoom"],12,2.5,17,4],"circle-color":["get","statusColor"],"circle-stroke-color":"#fff","circle-stroke-width":1.5,"circle-translate":[10,-10],
+  }});
+  map.addLayer({id:"cuadras-fill",type:"fill",source:"cuadras",minzoom:14.6});
+  map.addLayer({id:"cuadras-line",type:"line",source:"cuadras",minzoom:14.2,paint:{
+    "line-color":["case",["get","reservada"],"#4f3eb6",["match",["get","estado"],"Completada","#247a49","En curso","#a86c0b","#52605a"]],"line-width":2,"line-dasharray":[2,1],"line-opacity":.9,
+  }});
+  map.addLayer({id:"cuadras-labels",type:"symbol",source:"cuadras",minzoom:15.2,layout:{
+    "text-font":["Noto Sans Bold"],"text-size":11,"text-allow-overlap":false,
+  },paint:{"text-color":"#25302a","text-halo-color":"rgba(255,255,255,.95)","text-halo-width":2}});
+  map.on("click","cuadras-fill",(event:any)=>{
+    const id=String(event.features?.[0]?.properties?.id||"");
+    if (!id) return;
+    if (recorrido) void marcarPaso(id, Number(event.features[0].properties.numero));
+    else mostrarEditorCuadra(id);
+  });
+  map.on("click","territorios-fill",(event:any)=>{
+    if(recorrido||map.queryRenderedFeatures(event.point,{layers:["cuadras-fill"]}).length)return;
+    const id=Number(event.features?.[0]?.properties?.id);
+    if(!id)return;
+    tarjetaMinimizada=false;
+    document.querySelector(".dashboard")?.classList.remove("selection-collapsed");
+    enfocarTerritorio(id);
+  });
+  ["cuadras-fill","territorios-fill"].forEach((capa)=>{
+    map.on("mouseenter",capa,()=>{map.getCanvas().style.cursor="pointer";});
+    map.on("mouseleave",capa,()=>{map.getCanvas().style.cursor="";});
+  });
+}
+
+function centroTerritorio(feature: any): [number, number] {
+  const puntos=feature.geometry.coordinates[0] as number[][];
+  const xs=puntos.map((p)=>p[0]);
+  const ys=puntos.map((p)=>p[1]);
+  return [(Math.min(...xs)+Math.max(...xs))/2,(Math.min(...ys)+Math.max(...ys))/2];
+}
+
+function ponerDatos(fuente: string, datos: any) {
+  mapa?.getSource<import("maplibre-gl").GeoJSONSource>(fuente)?.setData(datos);
+}
+
+function actualizarCapas() {
+  if (!mapa || !capasListas) return;
+  const campana=datosAplicacion.campanas.find((item)=>item.activa);
+  const features=geometriasTerritorios.features.filter((feature:any)=>idsVisibles.has(Number(feature.properties?.id))).map((feature:any)=>{
+    const id=Number(feature.properties.id);
+    const territorio=territorios.find(item=>item.id===id)!;
+    const estado=estadoTerritorio(registrosDe(id));
+    const statusColor=estado==="Al dia"?"#48a365":estado==="Atencion"?"#dfa72f":"#bd4037";
+    const campanaEstado=!campana||!campana.territorioIds.includes(id)?"fuera":campana.completados.includes(id)?"completo":"pendiente";
+    return {...feature,properties:{...feature.properties,id,color:colorCategoria[territorio.categoria],statusColor,campanaEstado}};
+  });
+  ponerDatos("territorios",{type:"FeatureCollection",features});
+  ponerDatos("centros",{type:"FeatureCollection",features:features.map((feature:any)=>({type:"Feature",properties:feature.properties,geometry:{type:"Point",coordinates:centroTerritorio(feature)}}))});
+  const cuadras=cuadrasConEstado();
+  if(cuadras)ponerDatos("cuadras",cuadras);
+  pintarMapa();
+  ponerCarteles();
+}
+
+function pintarMapa() {
+  if (!mapa || !capasListas) return;
+  const marcado=["==",["get","id"],territorioMarcado()] as any;
+  // Durante el recorrido no se pinta el programa: el amarillo cambiaría los colores de las cuadras.
+  const salidas=recorrido||modoCampana?[]:salidasDelMapa();
+  const enLista=(ids:number[])=>["in",["get","id"],["literal",ids]] as any;
+  const programado=enLista(salidas.flatMap(idsDeSalida));
+  const actual=enLista(salidas.length?idsDeSalida(salidaDelCartel(salidas)):[]);
+  mapa.setPaintProperty("territorios-fill","fill-color",modoCampana
+    ?["match",["get","campanaEstado"],"completo","#35a768","pendiente","#f0a52b","#a7aaa4"]
+    :["case",programado,"#ffcf1a",["get","color"]]);
+  mapa.setPaintProperty("territorios-fill","fill-opacity",modoCampana?["case",marcado,.52,.34]:["case",actual,.72,programado,.42,marcado,.34,.12]);
+  mapa.setPaintProperty("territorios-line","line-color",["case",actual,"#5c4300",["get","color"]]);
+  mapa.setPaintProperty("territorios-line","line-width",["case",marcado,4,actual,4,2]);
+  mapa.setPaintProperty("territorios-line","line-opacity",["case",marcado,1,.82]);
+  mapa.setFilter("territorios-selected",marcado);
+  mapa.setLayoutProperty("territorios-status","visibility",esAdmin()?"visible":"none");
+  ["cuadras-fill","cuadras-line","cuadras-labels"].forEach((capa)=>mapa!.setFilter(capa,["==",["get","territorioId"],territorioMarcado()]));
+  const numero=["concat","C",["to-string",["get","numero"]]] as any;
+  mapa.setPaintProperty("cuadras-fill","fill-color",recorrido
+    ?["match",["get","estado"],"Completada","#24935b","En curso","#e39a1b","#3182ec"]
+    :["case",["get","reservada"],"#7566d5",["match",["get","estado"],"Completada","#35a768","En curso","#f0a52b","#ffffff"]]);
+  mapa.setPaintProperty("cuadras-fill","fill-opacity",recorrido
+    ?["match",["get","estado"],"Completada",.24,.52]
+    :["case",["get","reservada"],.48,["match",["get","estado"],"Completada",.5,"En curso",.5,.25]]);
+  mapa.setLayoutProperty("cuadras-labels","text-field",recorrido?["concat",["case",["==",["get","estado"],"Completada"],"✓ ",""],numero]:numero);
+}
+
+/** Encuadres y recorridos pedidos desde otra sección, que esperan a que el mapa esté cargado y a la vista. */
+function atenderPendientes() {
+  if (!mapa || !capasListas || !mapa.getContainer().clientWidth) return;
+  if (!mapaInicializado) {
+    const mobile=window.innerWidth<=760;
+    mapa.fitBounds([[GEO_BOUNDS.west,GEO_BOUNDS.south],[GEO_BOUNDS.east,GEO_BOUNDS.north]],{duration:0,padding:panelActivo==="mapa"
+      ? (mobile?{top:90,right:35,bottom:210,left:35}:{top:85,right:75,bottom:115,left:285})
+      : 30});
+    mapa.setZoom(mapa.getZoom()-.7);
+    mapaInicializado=true;
+    if(!inicioPendiente&&!enfoquePendiente&&!encuadrePendiente&&territorioEnUrl>=1&&territorioEnUrl<=96) enfocarTerritorio(territorioEnUrl);
+  }
+  if (encuadrePendiente) { encuadrePendiente=false; encuadrarSalida(); }
+  if (enfoquePendiente) { const id=enfoquePendiente; enfoquePendiente=null; enfocarTerritorio(id); }
+  if (inicioPendiente && geometriasCuadras) {
+    inicioPendiente=null;
+    if (geometriasCuadras.features.some((f:any)=>Number(f.properties.territorioId)===seleccionado)) iniciarRecorrido();
+    else mostrarError(new Error("No hay cuadras disponibles para este territorio."));
+  }
+}
+
+function salidasDelMapa() { return proximasSalidas(datosAplicacion.asignaciones, HOY); }
+function salidaDelCartel(salidas: Asignacion[]) { return salidas.find((a) => a.id === salidaCartelId) ?? salidas[0]; }
+
+function cartelSalida() {
+  const salidas=salidasDelMapa();
+  if (!salidas.length || modoCampana) return "";
+  const salida=salidaDelCartel(salidas);
+  const ids=[...idsDeSalida(salida)].sort((a,b)=>a-b);
+  const varias=salidas.length>1;
+  return `<section class="cartel-salida" aria-label="Próximas salidas">
+    ${varias ? '<button data-cartel="-1" class="cartel-flecha" aria-label="Salida anterior">‹</button>' : ""}
+    <button id="cartel-ver" class="cartel-texto"><small>${varias ? `Próximas salidas · ${salidas.indexOf(salida)+1} de ${salidas.length}` : "Próxima salida"}</small>
+      <strong>${escaparHtml(cuandoEs(salida.fecha, salida.hora, HOY))}</strong>
+      <span>${ids.length===1?"Territorio":"Territorios"} ${ids.join(", ")}${salida.puntoEncuentro ? ` · ${escaparHtml(salida.puntoEncuentro)}` : ""}</span></button>
+    ${varias ? '<button data-cartel="1" class="cartel-flecha" aria-label="Salida siguiente">›</button>' : ""}
+  </section>`;
+}
+
+function bindCartel() {
+  document.querySelector("#cartel-ver")?.addEventListener("click", encuadrarSalida);
+  document.querySelectorAll<HTMLButtonElement>("[data-cartel]").forEach((boton) => boton.addEventListener("click", () => {
+    const salidas=salidasDelMapa();
+    if (!salidas.length) return;
+    const paso=Number(boton.dataset.cartel);
+    mostrarSalida(salidas[(salidas.indexOf(salidaDelCartel(salidas))+paso+salidas.length)%salidas.length].id);
+    document.querySelector<HTMLButtonElement>(`[data-cartel="${paso}"]`)?.focus({preventScroll:true});
+  }));
+}
+
+function mostrarSalida(id: string) {
+  salidaCartelId=id;
+  const cartel=document.querySelector(".cartel-salida");
+  if (cartel) { cartel.outerHTML=cartelSalida(); bindCartel(); }
+  pintarMapa();
+  ponerCarteles();
+  encuadrarSalida();
+}
+
+function encuadrarSalida() {
+  const salidas=salidasDelMapa();
+  if (!mapa || !capasListas || !salidas.length) return;
+  const ids=idsDeSalida(salidaDelCartel(salidas));
+  const bounds=new LngLatBounds();
+  geometriasTerritorios.features.filter((f:any)=>ids.includes(Number(f.properties?.id)))
+    .forEach((f:any)=>(f.geometry.coordinates[0] as [number,number][]).forEach((p)=>bounds.extend(p)));
+  if (bounds.isEmpty()) return;
+  const mobile=window.innerWidth<=760;
+  mapa.fitBounds(bounds,{padding:mobile?{top:225,right:60,bottom:215,left:60}:{top:185,right:110,bottom:250,left:285},maxZoom:16,duration:720,essential:true});
+}
+
+/** Cartelitos con día y hora sobre cada zona pintada. */
+function ponerCarteles() {
+  carteles.forEach((cartel)=>cartel.remove());
+  carteles=[];
+  if (!mapa || !capasListas || modoCampana) return;
+  const salidas=salidasDelMapa();
+  if (!salidas.length) return;
+  const actual=salidaDelCartel(salidas);
+  const zonas=new globalThis.Map<string,{ lngLat:[number,number]; salidas:Asignacion[] }>();
+  salidas.forEach((salida)=>{
+    const ids=idsDeSalida(salida);
+    const features=geometriasTerritorios.features.filter((f:any)=>ids.includes(Number(f.properties?.id)));
+    const puntos=features.map((f:any)=>{const [lng,lat]=centroTerritorio(f);return {id:Number(f.properties.id),lng,lat};});
+    agruparCercanos(puntos).forEach((grupo)=>{
+      const clave=grupo.map((p)=>p.id).sort((a,b)=>a-b).join("-");
+      const zona=zonas.get(clave);
+      if (zona) { zona.salidas.push(salida); return; }
+      const norte=Math.max(...features.filter((f:any)=>grupo.some((p)=>p.id===Number(f.properties.id))).flatMap((f:any)=>f.geometry.coordinates[0].map((p:number[])=>p[1])));
+      zonas.set(clave,{lngLat:[grupo.reduce((t,p)=>t+p.lng,0)/grupo.length,norte],salidas:[salida]});
+    });
+  });
+  zonas.forEach(({lngLat,salidas:deZona})=>{
+    const elemento=document.createElement("button");
+    elemento.type="button";
+    elemento.className="cartel-mapa"+(deZona.includes(actual)?" actual":"");
+    deZona.forEach((salida)=>{const linea=document.createElement("span");linea.textContent=cuandoEs(salida.fecha,salida.hora,HOY);elemento.append(linea);});
+    elemento.addEventListener("click",(evento)=>{evento.stopPropagation();mostrarSalida(deZona[0].id);});
+    carteles.push(new Marker({element:elemento,anchor:"bottom"}).setLngLat(lngLat).addTo(mapa!));
+  });
 }
 
 function modalidadSalida(a: Asignacion): Modalidad {
@@ -750,15 +988,22 @@ function modalPrograma() {
     }).join("");
   }).join("");
   const puedeEditar = puedeEditarPrograma();
+  const lista = [...porFecha].map(([fecha, items]) => `<section><h3>${nombreDiaPrograma(fecha)}</h3>${items.map((item) => {
+    const ids = territoriosAsignacion(item);
+    const tipo = tipoAsignacion(item);
+    const datos = [ids.length ? `Territorio ${ids.join(", ")}` : tipo === "Telefonica" ? "Telefónica" : tipo === "Revisitas" ? "Revisitas" : "", item.encargado && `Encargado: ${item.encargado}`, item.grupo].filter(Boolean);
+    return `<article><strong>${tipo === "Sin salida" ? "" : `${escaparHtml(item.hora)} hs · `}${escaparHtml(item.puntoEncuentro || (tipo === "Reunion" ? "Reunión" : tipo === "Sin salida" ? "No hay salida" : "Lugar a confirmar"))}</strong>${datos.length ? `<p>${datos.map(escaparHtml).join(" · ")}</p>` : ""}
+      ${puedeEditar ? `<div class="program-list-actions">${tipo === "Salida" && ids.length ? `<button type="button" data-complete-assignment="${escaparHtml(item.id)}">Finalizar</button>` : ""}<button type="button" data-edit-assignment="${escaparHtml(item.id)}">Editar</button><button type="button" data-delete-assignment="${escaparHtml(item.id)}">Eliminar</button></div>` : ""}</article>`;
+  }).join("")}</section>`).join("") || '<p class="empty">No hay salidas cargadas para esta semana.</p>';
   return `<dialog id="program-dialog" class="program-dialog"><div class="program-shell">
-    <div class="program-toolbar"><div class="program-week-nav"><button id="program-prev" aria-label="Semana anterior">←</button><span>Cambiar semana</span><button id="program-next" aria-label="Semana siguiente">→</button></div><div class="program-toolbar-actions">${puedeEditar ? '<button id="program-duplicate-week">Duplicar anterior</button><button id="program-new-assignment">+ Nueva salida</button>' : ""}<button id="share-program">Compartir</button><button id="image-program">Guardar imagen</button><button id="print-program" class="primary">Imprimir / PDF</button><button type="button" class="program-close" data-close="program-dialog" aria-label="Cerrar">×</button></div></div>
-    <p class="program-mobile-hint">Deslizá para ver más.</p>
+    <div class="program-toolbar"><div class="program-week-nav"><button id="program-prev" aria-label="Semana anterior">←</button><span>Cambiar semana</span><button id="program-next" aria-label="Semana siguiente">→</button></div><div class="program-toolbar-actions">${puedeEditar ? '<button id="program-duplicate-week">Duplicar anterior</button><button id="program-new-assignment">+ Nueva salida</button>' : ""}<button id="share-program">Compartir</button>${puedeEditar ? '<button id="image-program">Guardar imagen</button><button id="print-program" class="primary">Imprimir / PDF</button>' : ""}<button type="button" class="program-close" data-close="program-dialog" aria-label="Cerrar">×</button></div></div>
+    <div class="program-list"><h2>${rangoProgramaTexto(desde, hasta)}</h2>${lista}</div>
     <div class="program-scroll"><table class="program-table"><colgroup><col class="col-day"><col class="col-time"><col class="col-meeting"><col class="col-territory"><col class="col-manager"><col class="col-groups"></colgroup><thead><tr class="program-title-row"><th colspan="6"><strong>Salidas al ministerio</strong><span>${rangoProgramaTexto(desde, hasta)}</span></th></tr><tr class="program-column-row"><th>Día</th><th>Hora</th><th>Lugar de encuentro</th><th>Territorio</th><th>Encargado</th><th>Grupos</th></tr></thead><tbody>${filas}</tbody></table></div>
   </div></dialog>`;
 }
 
 function puedeEditarPrograma() {
-  return estadoDatos.modo === "local" || usuario?.rol === "administrador";
+  return esAdmin();
 }
 
 function firmaAsignacion(asignacion: Pick<Asignacion,"fecha"|"hora"|"tipo"|"puntoEncuentro"|"territorioIds"|"territorioId">) {
@@ -795,16 +1040,20 @@ function modalCampana() {
 
 function modalSolicitud() {
   const desde = fechaIsoLocal(HOY);
-  const fin = new Date(HOY); fin.setDate(fin.getDate() + 7);
+  const fin = fechaIsoLocal(desplazarDias(HOY, 7));
   const cuadras = geometriasCuadras?.features?.filter((item:any)=>Number(item.properties?.territorioId)===seleccionado) ?? [];
   const alias = usuario?.nombre ?? "";
-  return `<dialog id="request-dialog"><form id="request-form" method="dialog"><div class="modal-head"><div><span class="eyebrow">USO PERSONAL</span><h2>Solicitar territorio ${seleccionado}</h2></div><button type="button" data-close="request-dialog" aria-label="Cerrar">×</button></div><p class="modal-copy">Podés pedir el territorio completo o armarlo con algunas cuadras. Tu nombre y nota solo los ven vos y los administradores.</p><div class="form-grid">
-    <label class="full">Alcance<select name="alcance" id="request-scope"><option>Territorio completo</option><option>Cuadras seleccionadas</option></select></label>
-    <label>Desde<input required name="desde" type="date" value="${desde}"></label><label>Hasta<input required name="hasta" type="date" value="${fin.toISOString().slice(0,10)}"></label>
-    <label>Modalidad<select name="modalidad">${(["Casa en casa","Revisitas","Exhibidores","Cartas","Telefonica","Informal"] as Modalidad[]).map((item)=>`<option>${item}</option>`).join("")}</select></label><label>Alias privado<input required name="aliasPrivado" maxlength="45" value="${escaparHtml(alias)}" placeholder="Tu nombre o alias"></label>
-    <fieldset id="request-blocks" class="full request-blocks" disabled><legend>Elegí las cuadras</legend>${cuadras.map((item:any)=>`<label><input type="checkbox" name="cuadraId" value="${escaparHtml(item.properties.id)}" checked><span>C${item.properties.numero}</span></label>`).join("")}</fieldset>
-    <label class="full">Nota privada<textarea name="observacion" maxlength="180" placeholder="Ej.: salimos el sábado por la mañana"></textarea></label>
-  </div>${firebaseConfigurado && !usuario ? '<p class="login-required">Ingresá con Google para enviar el pedido.</p>' : ""}<div class="modal-actions"><button type="button" data-close="request-dialog">Cancelar</button><button type="submit">Enviar solicitud</button></div></form></dialog>`;
+  return `<dialog id="request-dialog"><form id="request-form" method="dialog"><div class="modal-head"><h2>Pedir territorio ${seleccionado}</h2><button type="button" data-close="request-dialog" aria-label="Cerrar">×</button></div><p class="modal-copy">Un administrador va a revisar tu pedido. La respuesta aparece en “Mis territorios”.</p><div class="form-grid">
+    <label class="full">Tu nombre<input required name="aliasPrivado" maxlength="45" value="${escaparHtml(alias)}" placeholder="Nombre y apellido"><small>Solo lo ven los administradores.</small></label>
+    <label class="full">¿Hasta qué día lo vas a usar?<input required name="hasta" type="date" min="${desde}" value="${fin}"></label>
+    <details class="full more-options"><summary>Más opciones</summary><div class="form-grid">
+      <label class="full">¿Qué parte querés?<select name="alcance" id="request-scope"><option value="Territorio completo">Todo el territorio</option><option value="Cuadras seleccionadas">Solo algunas cuadras</option></select></label>
+      <fieldset id="request-blocks" class="full request-blocks" disabled hidden><legend>Elegí las cuadras</legend>${cuadras.map((item:any)=>`<label><input type="checkbox" name="cuadraId" value="${escaparHtml(item.properties.id)}" checked><span>${item.properties.numero}</span></label>`).join("")}</fieldset>
+      <label>Desde<input required name="desde" type="date" value="${desde}"></label>
+      <label>Modalidad<select name="modalidad">${(["Casa en casa","Revisitas","Exhibidores","Cartas","Telefonica","Informal"] as Modalidad[]).map((item)=>`<option value="${item}">${item === "Telefonica" ? "Telefónica" : item}</option>`).join("")}</select></label>
+      <label class="full">Nota para el administrador<textarea name="observacion" maxlength="180" placeholder="Ej.: salimos el sábado por la mañana"></textarea></label>
+    </div></details>
+  </div><div class="modal-actions"><button type="button" data-close="request-dialog">Cancelar</button><button type="submit">Enviar pedido</button></div></form></dialog>`;
 }
 
 function textoPrograma() {
@@ -958,6 +1207,9 @@ function refrescarDatosLocales() {
 }
 
 function mostrarError(error: unknown) {
+  const codigo = (error as { code?: string })?.code ?? "";
+  if (["auth/popup-closed-by-user", "auth/cancelled-popup-request", "auth/user-cancelled"].includes(codigo)) return;
+  if (codigo === "auth/network-request-failed" || codigo === "unavailable") { alert("No hay conexión a internet. Revisala y volvé a intentar."); return; }
   if ((error as {code?:string})?.code === "permission-denied" && document.querySelector('dialog[open] input[name="hermanos"]:placeholder-shown')) {
     alert("Firestore rechazó el registro. Probá indicando la cantidad real de participantes o revisá tus permisos.");
     return;
@@ -994,11 +1246,21 @@ function claveRecorrido() {
 
 function continuar() {
   const id = Number(localStorage.getItem(claveRecorrido()));
-  return territorios.some(t=>t.id === id) ? `<button class="walk-link" data-walk="${id}">Continuar recorrido · T${id}</button>` : "";
+  return territorios.some(t=>t.id === id) ? `<button class="walk-link" data-walk="${id}">Continuar territorio ${id}</button>` : "";
+}
+
+function verEnMapa(id: number) {
+  seleccionado = id;
+  territorioElegido = true;
+  tarjetaMinimizada = false;
+  panelActivo = "mapa";
+  enfoquePendiente = id;
+  render();
 }
 
 function abrirRecorrido(id: number) {
   seleccionado = id;
+  territorioElegido = true;
   categoriaActiva = "Todas";
   busqueda = "";
   panelActivo = "mapa";
@@ -1031,7 +1293,6 @@ function configurarFicha() {
     ficha!.closest(".dashboard")?.classList.toggle("selection-collapsed", valor);
     boton!.setAttribute("aria-expanded", String(!valor));
     boton!.setAttribute("aria-label", valor ? "Expandir ficha" : "Minimizar ficha");
-    boton!.textContent = valor ? "⌃" : "⌄";
   }
   minimizar(tarjetaMinimizada);
   boton.onclick = () => minimizar(!tarjetaMinimizada);
@@ -1064,7 +1325,7 @@ function actualizarRecorrido() {
   const territorio = territorios.find(t => t.id === seleccionado);
   if (!recorrido || !territorio) return;
   const m = metricasTerritorio(territorio);
-  document.querySelector("#route-count")!.textContent = "T" + seleccionado + " · " + m.cuadrasCompletadas + "/" + m.cuadrasTotal + " cuadras";
+  document.querySelector("#route-count")!.textContent = "Territorio " + seleccionado + " · " + m.cuadrasCompletadas + " de " + m.cuadrasTotal + " cuadras";
   const fuente = mapa?.getSource<import("maplibre-gl").GeoJSONSource>("cuadras");
   fuente?.setData(cuadrasConEstado());
 }
@@ -1077,29 +1338,29 @@ function avisoRecorrido(texto: string) {
 async function marcarPaso(id: string, numero: number, deshacer = false) {
   if (!recorrido || guardandoPaso) return;
   if (!puedeEditarCuadra(id) || (firebaseConfigurado && !usuario)) {
-    avisoRecorrido("Sin permiso para editar C" + numero);
+    avisoRecorrido("Para marcar cuadras, primero pedí este territorio");
     return;
   }
   const anterior = estadoRecorrido(id);
   if (deshacer && (ultimoPaso?.id !== id || anterior !== "Completada")) return;
   if (!deshacer && anterior === "Completada") {
-    avisoRecorrido("C" + numero + " ya está completada");
+    avisoRecorrido("Cuadra " + numero + " ya está completada");
     return;
   }
   guardandoPaso = true;
   const salir = document.querySelector<HTMLButtonElement>("#route-exit")!;
   const revertir = document.querySelector<HTMLButtonElement>("#route-undo")!;
   salir.disabled = revertir.disabled = true;
-  avisoRecorrido("Guardando C" + numero + "…");
+  avisoRecorrido("Guardando cuadra " + numero + "…");
   try {
     const esperada = deshacer ? ultimoPaso!.version : datosAplicacion.progresoCuadras.find(item => item.id === id)?.actualizadoEn ?? null;
     const version = await actualizarCuadra(id, seleccionado, deshacer ? ultimoPaso!.anterior : "Completada", esperada);
     refrescarDatosLocales();
     ultimoPaso = deshacer ? null : { id, numero, anterior, version };
     revertir.hidden = !ultimoPaso;
-    revertir.textContent = "Deshacer C" + numero;
+    revertir.textContent = "Deshacer cuadra " + numero;
     actualizarRecorrido();
-    avisoRecorrido("C" + numero + (deshacer ? " restaurada" : " completada"));
+    avisoRecorrido("Cuadra " + numero + (deshacer ? " restaurada" : " completada"));
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("La cuadra cambió")) {
       ultimoPaso = null;
@@ -1107,7 +1368,7 @@ async function marcarPaso(id: string, numero: number, deshacer = false) {
       avisoRecorrido(error.message);
       return;
     }
-    avisoRecorrido("No se guardó C" + numero + ". Revisá la conexión y los permisos.");
+    avisoRecorrido("No se guardó la cuadra " + numero + ". Revisá la conexión y los permisos.");
   } finally {
     guardandoPaso = false;
     salir.disabled = revertir.disabled = false;
@@ -1117,7 +1378,7 @@ async function marcarPaso(id: string, numero: number, deshacer = false) {
 window.addEventListener("keydown", event => { if (event.key === "Escape" && !document.querySelector("dialog[open]")) resumenRecorrido(); });
 
 function iniciarRecorrido() {
-  if (!mapa?.getLayer("cuadras-fill")) return;
+  if (!mapa || !capasListas) return;
   recorrido = true;
   localStorage.setItem(claveRecorrido(), String(seleccionado));
   ultimoPaso = null;
@@ -1125,25 +1386,61 @@ function iniciarRecorrido() {
   document.body.classList.add("en-recorrido");
   mapa.resize();
   enfocarTerritorio(seleccionado);
-  mapa.setPaintProperty("cuadras-fill", "fill-color", ["match", ["get","estado"], "Completada","#24935b","En curso","#e39a1b","#3182ec"]);
-  mapa.setPaintProperty("cuadras-fill", "fill-opacity", ["match", ["get","estado"], "Completada",.24,.52]);
-  mapa.setLayoutProperty("cuadras-labels","text-field",["concat",["case",["==",["get","estado"],"Completada"],"✓ ",""],"C",["to-string",["get","numero"]]]);
   actualizarRecorrido();
   const editable = geometriasCuadras.features.some((f:any) => Number(f.properties.territorioId) === seleccionado && puedeEditarCuadra(String(f.properties.id)));
-  avisoRecorrido(editable ? "Tocá una cuadra azul o en curso para completarla" : "Solo lectura · Azul: pendiente");
-  controlUbicacion?.once("error", () => { if (recorrido) avisoRecorrido("GPS no disponible. Podés seguir usando el mapa."); });
-  controlUbicacion?.trigger();
+  avisoRecorrido(editable ? "Tocá cada cuadra cuando la termines" : "Azul: falta hacer. Verde: ya está hecha.");
+  // trigger() alterna: si ya sigue la ubicación, volver a llamarlo la apagaría.
+  if (!siguiendoUbicacion) controlUbicacion?.trigger();
 }
 
 function salirRecorrido() {
   if (!recorrido || guardandoPaso) return;
   recorrido = false;
+  if (siguiendoUbicacion) controlUbicacion?.trigger();
   document.body.classList.remove("en-recorrido");
   render();
 }
 
-function bindEvents() {
+/** Eventos de la ficha del mapa: se vuelven a conectar cada vez que se elige otro territorio. */
+function bindFicha() {
   document.querySelector("#route-start")?.addEventListener("click", iniciarRecorrido);
+  document.querySelector("#request-territory")?.addEventListener("click", pedirTerritorio);
+  document.querySelector("[data-panel-ficha]")?.addEventListener("click", () => { panelActivo = "propios"; render(); });
+  document.querySelector("#share-territory")?.addEventListener("click",async()=>{const url=new URL(location.href);url.searchParams.set("t",String(seleccionado));const data={title:`Territorio ${seleccionado}`,text:`Territorio ${seleccionado} · San Francisco`,url:url.toString()};try{if(navigator.share)await navigator.share(data);else{await navigator.clipboard.writeText(url.toString());alert("Enlace copiado");}}catch{/* compartir cancelado */}});
+  document.querySelector("#view-stats")?.addEventListener("click",()=>{panelActivo="estadisticas";render();});
+  document.querySelector("#toggle-campaign-complete")?.addEventListener("click",async()=>{const campana=datosAplicacion.campanas.find((item)=>item.activa);if(!campana)return;const completados=campana.completados.includes(seleccionado)?campana.completados.filter((id)=>id!==seleccionado):[...campana.completados,seleccionado];try{await actualizarCampana({...campana,completados});refrescarDatosLocales();render();}catch(error){mostrarError(error);}});
+  configurarFicha();
+}
+
+function bindSolicitud() {
+  const formulario = document.querySelector<HTMLFormElement>("#request-form");
+  // Un campo inválido dentro de "Más opciones" cerrado bloquearía el envío sin explicar por qué.
+  formulario?.addEventListener("invalid", () => { formulario.querySelector("details")!.open = true; }, true);
+  document.querySelectorAll('[data-close="request-dialog"]').forEach((boton) => boton.addEventListener("click", () => document.querySelector<HTMLDialogElement>("#request-dialog")?.close()));
+  document.querySelector<HTMLSelectElement>("#request-scope")?.addEventListener("change",(event)=>{const seleccion=(event.currentTarget as HTMLSelectElement).value;const fieldset=document.querySelector<HTMLFieldSetElement>("#request-blocks");if(fieldset)fieldset.disabled=fieldset.hidden=seleccion==="Territorio completo";});
+  document.querySelector<HTMLFormElement>("#request-form")?.addEventListener("submit",async e=>{e.preventDefault();const form=e.currentTarget as HTMLFormElement;const data=new FormData(form);const alcance=String(data.get("alcance")) as AlcanceSolicitud;const boton=form.querySelector<HTMLButtonElement>("button[type=submit]");const todas=geometriasCuadras?.features?.filter((item:any)=>Number(item.properties?.territorioId)===seleccionado).map((item:any)=>String(item.properties.id))??[];const elegidas=alcance==="Territorio completo"?todas:data.getAll("cuadraId").map(String);const desde=String(data.get("desde"));const hasta=String(data.get("hasta"));if(!elegidas.length)return alert("Elegí al menos una cuadra.");if(hasta<desde)return alert("La fecha final debe ser posterior al inicio.");if(boton)boton.disabled=true;try{await crearSolicitud({territorioId:seleccionado,cuadraIds:elegidas,alcance,desde,hasta,modalidad:String(data.get("modalidad")) as Modalidad,aliasPrivado:String(data.get("aliasPrivado")),observacion:String(data.get("observacion")||"")});form.closest("dialog")?.close();refrescarDatosLocales();panelActivo="propios";render();}catch(error){mostrarError(error);if(boton)boton.disabled=false;}});
+}
+
+const CLAVE_PEDIDO = "territorios:pedido-pendiente";
+/** Si falta ingresar, recuerda el territorio para seguir con el pedido al volver de Google. */
+async function pedirTerritorio() {
+  if (!firebaseConfigurado || usuario) { document.querySelector<HTMLDialogElement>("#request-dialog")?.showModal(); return; }
+  sessionStorage.setItem(CLAVE_PEDIDO, String(seleccionado));
+  try { await accederConGoogle(); }
+  catch (error) { sessionStorage.removeItem(CLAVE_PEDIDO); mostrarError(error); }
+}
+
+function retomarPedido() {
+  const id = Number(sessionStorage.getItem(CLAVE_PEDIDO));
+  if (!id || !usuario || !geometriasCuadras || recorrido) return;
+  sessionStorage.removeItem(CLAVE_PEDIDO);
+  seleccionado = id;
+  territorioElegido = true;
+  render();
+  document.querySelector<HTMLDialogElement>("#request-dialog")?.showModal();
+}
+
+function bindEvents() {
   document.querySelector("#route-exit")?.addEventListener("click", resumenRecorrido);
   document.querySelector("#route-pause")?.addEventListener("click", salirRecorrido);
   document.querySelector("#route-back")?.addEventListener("click", () => document.querySelector<HTMLDialogElement>("#route-summary")?.close());
@@ -1155,22 +1452,28 @@ function bindEvents() {
   document.querySelector("#route-undo")?.addEventListener("click", () => {
     if (ultimoPaso) void marcarPaso(ultimoPaso.id, ultimoPaso.numero, true);
   });
+  document.querySelectorAll<HTMLButtonElement>("[data-ver-salida]").forEach((b) => b.addEventListener("click", () => {
+    salidaCartelId = b.dataset.verSalida!;
+    panelActivo = "mapa";
+    tarjetaMinimizada = window.innerWidth <= 760;
+    encuadrePendiente = true;
+    render();
+  }));
   bindBlockEditor();
+  bindFicha();
+  bindSolicitud();
   document.querySelectorAll<HTMLButtonElement>("[data-panel]").forEach(b=>b.addEventListener("click",()=>{inicioPendiente=null;panelActivo=b.dataset.panel as Panel;render();}));
   document.querySelectorAll<HTMLButtonElement>("[data-category]").forEach(b=>b.addEventListener("click",()=>{categoriaActiva=b.dataset.category as Categoria|"Todas";render();}));
-  document.querySelectorAll<HTMLButtonElement>("[data-select]").forEach(b=>b.addEventListener("click",()=>{seleccionado=Number(b.dataset.select);panelActivo="estadisticas";render();}));
+  document.querySelectorAll<HTMLButtonElement>("[data-select]").forEach(b=>b.addEventListener("click",()=>{const id=Number(b.dataset.select);if(!esAdmin()){verEnMapa(id);return;}seleccionado=id;territorioElegido=true;panelActivo="estadisticas";render();}));
   document.querySelector<HTMLInputElement>("#search")?.addEventListener("input",e=>{busqueda=(e.target as HTMLInputElement).value.replace(/\D/g,"").slice(0,2);const input=e.target as HTMLInputElement;input.value=busqueda;const t=territorios.find(t=>String(t.id)===busqueda);if(t)enfocarTerritorio(t.id);});
   document.querySelector("#reset")?.addEventListener("click",()=>{categoriaActiva="Todas";busqueda="";render();});
   document.querySelector("#fit-map")?.addEventListener("click",()=>{const mobile=window.innerWidth<=760;mapa?.fitBounds([[GEO_BOUNDS.west,GEO_BOUNDS.south],[GEO_BOUNDS.east,GEO_BOUNDS.north]],{padding:mobile?{top:85,right:30,bottom:tarjetaMinimizada?135:240,left:30}:{top:85,right:75,bottom:115,left:285}});if(mapa)mapa.setZoom(mapa.getZoom()-.7);});
   document.querySelector("#locate-me")?.addEventListener("click",()=>controlUbicacion?.trigger());
   document.querySelector("#campaign-map-toggle")?.addEventListener("click",()=>{modoCampana=!modoCampana;render();});
   document.querySelector("#data-status")?.addEventListener("click",()=>alert(estadoDatos.mensaje));
-  document.querySelector<HTMLButtonElement>("#auth-action")?.addEventListener("click",async(event)=>{try{if(usuario){if(confirm("¿Cerrar la sesión de administración?"))await cerrarSesion();}else await accederConGoogle(event.currentTarget as HTMLButtonElement);}catch(error){mostrarError(error);}});
+  document.querySelector<HTMLButtonElement>("#auth-action")?.addEventListener("click",async(event)=>{try{if(usuario){if(confirm("¿Querés cerrar tu sesión?"))await cerrarSesion();}else await accederConGoogle(event.currentTarget as HTMLButtonElement);}catch(error){mostrarError(error);}});
   document.querySelectorAll<HTMLButtonElement>("[data-login]").forEach((boton)=>boton.addEventListener("click",async()=>{try{await accederConGoogle(boton);}catch(error){mostrarError(error);}}));
-  document.querySelector("#share-territory")?.addEventListener("click",async()=>{const url=new URL(location.href);url.searchParams.set("t",String(seleccionado));const data={title:`Territorio ${seleccionado}`,text:`Territorio ${seleccionado} · San Francisco`,url:url.toString()};try{if(navigator.share)await navigator.share(data);else{await navigator.clipboard.writeText(url.toString());alert("Enlace copiado");}}catch{/* compartir cancelado */}});
   document.querySelector("#open-report")?.addEventListener("click",()=>{panelActivo="informe";render();});
-  document.querySelector("#view-stats")?.addEventListener("click",()=>{panelActivo="estadisticas";render();});
-  configurarFicha();
   document.querySelector("#print-report")?.addEventListener("click",()=>window.print());
   document.querySelector("#open-program")?.addEventListener("click",()=>document.querySelector<HTMLDialogElement>("#program-dialog")?.showModal());
   document.querySelector("#print-program")?.addEventListener("click",imprimirPrograma);
@@ -1180,16 +1483,14 @@ function bindEvents() {
   document.querySelector("#program-next")?.addEventListener("click",()=>{semanaPrograma=fechaIsoLocal(desplazarDias(new Date(`${semanaPrograma}T12:00:00`),7));render();document.querySelector<HTMLDialogElement>("#program-dialog")?.showModal();});
   document.querySelector("#restore-demo")?.addEventListener("click",()=>{if(estadoDatos.modo==="local"&&confirm("Se reemplazarán los datos locales por la demostración. ¿Continuar?")){restaurarDemo();refrescarDatosLocales();render();}});
   const dialog=document.querySelector<HTMLDialogElement>("#record-dialog");
-  ["#new-record-top","#new-record-inline","#new-record-detail"].forEach(id=>document.querySelector(id)?.addEventListener("click",()=>dialog?.showModal()));
+  ["#new-record-top","#new-record-inline","#new-record-detail"].forEach(id=>document.querySelector(id)?.addEventListener("click",()=>{const campo=dialog?.querySelector<HTMLSelectElement>("[name=territorioId]");if(campo)campo.value=String(seleccionado);dialog?.showModal();}));
   ["#close-dialog","#cancel-dialog"].forEach(id=>document.querySelector(id)?.addEventListener("click",()=>dialog?.close()));
   document.querySelector("#new-assignment")?.addEventListener("click",()=>{asignacionEditandoId=null;render();document.querySelector<HTMLDialogElement>("#assignment-dialog")?.showModal();});
   document.querySelector("#program-new-assignment")?.addEventListener("click",()=>{asignacionEditandoId=null;render();document.querySelector<HTMLDialogElement>("#assignment-dialog")?.showModal();});
   document.querySelector("#program-duplicate-week")?.addEventListener("click",async()=>{try{await duplicarSemanaAnterior();}catch(error){mostrarError(error);}});
   document.querySelector("#new-campaign")?.addEventListener("click",()=>document.querySelector<HTMLDialogElement>("#campaign-dialog")?.showModal());
-  const abrirSolicitud=async()=>{if(firebaseConfigurado&&!usuario){try{await accederConGoogle();}catch(error){mostrarError(error);}return;}document.querySelector<HTMLDialogElement>("#request-dialog")?.showModal();};
-  document.querySelector("#request-territory")?.addEventListener("click",abrirSolicitud);
-  document.querySelector("#request-from-planning")?.addEventListener("click",abrirSolicitud);
-  document.querySelectorAll<HTMLButtonElement>("[data-close]").forEach((boton)=>boton.addEventListener("click",()=>document.querySelector<HTMLDialogElement>(`#${boton.dataset.close}`)?.close()));
+  document.querySelector("#request-from-planning")?.addEventListener("click",pedirTerritorio);
+  document.querySelectorAll<HTMLButtonElement>("[data-close]:not([data-close=request-dialog])").forEach((boton)=>boton.addEventListener("click",()=>document.querySelector<HTMLDialogElement>(`#${boton.dataset.close}`)?.close()));
   const tipoAsignacionSelect=document.querySelector<HTMLSelectElement>("#assignment-type");
   const campoTerritorios=document.querySelector<HTMLElement>("#assignment-territories-field");
   const campoCuadras=document.querySelector<HTMLElement>("#assignment-blocks-field");
@@ -1227,11 +1528,9 @@ function bindEvents() {
   document.querySelectorAll<HTMLButtonElement>("[data-complete-assignment]").forEach((boton)=>boton.addEventListener("click",()=>{asignacionFinalizandoId=boton.dataset.completeAssignment??null;render();document.querySelector<HTMLDialogElement>("#complete-assignment-dialog")?.showModal();}));
   document.querySelector(".completion-blocks")?.addEventListener("change",()=>{const todas=[...document.querySelectorAll<HTMLInputElement>(".completion-blocks input[name=cuadraId]")];const completas=todas.filter((input)=>input.checked).length;const cobertura=document.querySelector<HTMLInputElement>("#complete-assignment-form [name=cobertura]");if(cobertura&&todas.length)cobertura.value=String(Math.round(completas/todas.length*100));});
   document.querySelectorAll<HTMLButtonElement>("[data-delete-assignment]").forEach((boton)=>boton.addEventListener("click",async()=>{const id=boton.dataset.deleteAssignment;if(!id||!confirm("¿Eliminar esta salida del programa? Esta acción no se puede deshacer."))return;boton.disabled=true;try{await eliminarAsignacion(id);datosAplicacion.asignaciones=datosAplicacion.asignaciones.filter((item)=>item.id!==id);refrescarDatosLocales();render();document.querySelector<HTMLDialogElement>("#program-dialog")?.showModal();}catch(error){mostrarError(error);boton.disabled=false;}}));
-  document.querySelector<HTMLSelectElement>("#request-scope")?.addEventListener("change",(event)=>{const seleccion=(event.currentTarget as HTMLSelectElement).value;const fieldset=document.querySelector<HTMLFieldSetElement>("#request-blocks");if(fieldset)fieldset.disabled=seleccion==="Territorio completo";});
   document.querySelectorAll<HTMLButtonElement>("[data-request-approve]").forEach((boton)=>boton.addEventListener("click",async()=>{try{await resolverSolicitud(boton.dataset.requestApprove!,"Aprobada");refrescarDatosLocales();render();}catch(error){mostrarError(error);}}));
   document.querySelectorAll<HTMLButtonElement>("[data-request-reject]").forEach((boton)=>boton.addEventListener("click",async()=>{try{await resolverSolicitud(boton.dataset.requestReject!,"Rechazada");refrescarDatosLocales();render();}catch(error){mostrarError(error);}}));
-  document.querySelectorAll<HTMLButtonElement>("[data-request-close]").forEach((boton)=>boton.addEventListener("click",async()=>{try{await cerrarSolicitud(boton.dataset.requestId!,boton.dataset.requestClose as "Completada"|"Cancelada");refrescarDatosLocales();render();}catch(error){mostrarError(error);}}));
-  document.querySelector("#toggle-campaign-complete")?.addEventListener("click",async()=>{const campana=datosAplicacion.campanas.find((item)=>item.activa);if(!campana)return;const completados=campana.completados.includes(seleccionado)?campana.completados.filter((id)=>id!==seleccionado):[...campana.completados,seleccionado];try{await actualizarCampana({...campana,completados});refrescarDatosLocales();render();}catch(error){mostrarError(error);}});
+  document.querySelectorAll<HTMLButtonElement>("[data-request-close]").forEach((boton)=>boton.addEventListener("click",async()=>{if(!confirm(boton.dataset.requestClose==="Completada"?"¿Confirmás que ya terminaste este territorio? Dejará de estar reservado.":"¿Confirmás la cancelación? El territorio quedará libre para otra persona."))return;try{await cerrarSolicitud(boton.dataset.requestId!,boton.dataset.requestClose as "Completada"|"Cancelada");refrescarDatosLocales();render();}catch(error){mostrarError(error);}}));
   document.querySelector<HTMLFormElement>("#record-form")?.addEventListener("submit",async e=>{e.preventDefault();const form=e.currentTarget as HTMLFormElement;const data=new FormData(form);const submit=form.querySelector<HTMLButtonElement>("button[type=submit]");if(submit)submit.disabled=true;try{await guardarRegistro({fecha:String(data.get("fecha")),territorioId:Number(data.get("territorioId")),...(data.get("hermanos") ? { hermanos:Number(data.get("hermanos")) } : {}),modalidad:String(data.get("modalidad")) as Modalidad,cobertura:calcularCobertura([Number(data.get("territorioId"))]),observacion:String(data.get("observacion")||"")});seleccionado=Number(data.get("territorioId"));panelActivo="estadisticas";dialog?.close();refrescarDatosLocales();render();}catch(error){mostrarError(error);if(submit)submit.disabled=false;}});
   document.querySelector<HTMLFormElement>("#assignment-form")?.addEventListener("submit",async e=>{
     e.preventDefault();
@@ -1283,12 +1582,11 @@ function bindEvents() {
     }catch(error){mostrarError(error);if(submit)submit.disabled=false;}
   });
   document.querySelector<HTMLFormElement>("#campaign-form")?.addEventListener("submit",async e=>{e.preventDefault();const form=e.currentTarget as HTMLFormElement;const data=new FormData(form);const desde=String(data.get("desde"));const hasta=String(data.get("hasta"));if(hasta<desde)return alert("La fecha de finalización debe ser posterior al inicio.");try{await guardarCampana({nombre:String(data.get("nombre")),desde,hasta,territorioIds:Array.from({length:96},(_,i)=>i+1),completados:[],activa:true});form.closest("dialog")?.close();modoCampana=true;refrescarDatosLocales();render();}catch(error){mostrarError(error);}});
-  document.querySelector<HTMLFormElement>("#request-form")?.addEventListener("submit",async e=>{e.preventDefault();const form=e.currentTarget as HTMLFormElement;const data=new FormData(form);const alcance=String(data.get("alcance")) as AlcanceSolicitud;const todas=geometriasCuadras?.features?.filter((item:any)=>Number(item.properties?.territorioId)===seleccionado).map((item:any)=>String(item.properties.id))??[];const elegidas=alcance==="Territorio completo"?todas:data.getAll("cuadraId").map(String);const desde=String(data.get("desde"));const hasta=String(data.get("hasta"));if(!elegidas.length)return alert("Elegí al menos una cuadra.");if(hasta<desde)return alert("La fecha final debe ser posterior al inicio.");try{await crearSolicitud({territorioId:seleccionado,cuadraIds:elegidas,alcance,desde,hasta,modalidad:String(data.get("modalidad")) as Modalidad,aliasPrivado:String(data.get("aliasPrivado")),observacion:String(data.get("observacion")||"")});form.closest("dialog")?.close();refrescarDatosLocales();panelActivo="propios";render();}catch(error){mostrarError(error);}});
   document.querySelector<HTMLSelectElement>("#coverage-mode")?.addEventListener("change",async(event)=>{const modo=(event.currentTarget as HTMLSelectElement).value as ConfiguracionOperacion["modoCobertura"];const campana=datosAplicacion.campanas.find((item)=>item.activa);if(modo==="Campaña"&&!campana){alert("Primero creá una campaña activa.");render();return;}const coberturaDesde=modo==="Mensual"?new Date(HOY.getFullYear(),HOY.getMonth(),1,12).toISOString().slice(0,10):modo==="Campaña"?campana!.desde:configuracionCobertura().coberturaDesde;try{await guardarConfiguracion({id:"operacion",modoCobertura:modo,coberturaDesde,actualizadaEn:new Date().toISOString()});refrescarDatosLocales();render();}catch(error){mostrarError(error);}});
   document.querySelector("#reset-coverage")?.addEventListener("click",async()=>{if(!confirm("La cobertura comenzará a contarse desde hoy. El historial no se borra. ¿Continuar?"))return;try{await guardarConfiguracion({id:"operacion",modoCobertura:"Manual",coberturaDesde:fechaIsoLocal(HOY),actualizadaEn:new Date().toISOString()});refrescarDatosLocales();render();}catch(error){mostrarError(error);}});
 }
 
 render();
-fetch(`${import.meta.env.BASE_URL}cuadras.geojson`).then((response)=>response.ok?response.json():null).then((data)=>{if(data){geometriasCuadras=data;render();}}).catch((error)=>console.warn("No se pudieron cargar las cuadras",error));
-iniciarBackend((datos)=>{datosAplicacion=datos;render();},(estado)=>{estadoDatos=estado;render();},(sesion)=>{usuario=sesion;render();},mostrarError).catch(mostrarError);
-if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).then((registro)=>registro.update()).catch(()=>undefined));
+fetch(`${import.meta.env.BASE_URL}cuadras.geojson`).then((response)=>response.ok?response.json():null).then((data)=>{if(data){geometriasCuadras=data;renderDesdeDatos();retomarPedido();}}).catch((error)=>console.warn("No se pudieron cargar las cuadras",error));
+iniciarBackend((datos)=>{datosAplicacion=datos;elegirInicio();renderDesdeDatos();},(estado)=>{estadoDatos=estado;renderDesdeDatos();},(sesion)=>{usuario=sesion;renderDesdeDatos();retomarPedido();},mostrarError).catch(mostrarError);
+if(import.meta.env.PROD&&"serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).then((registro)=>registro.update()).catch(()=>undefined));
