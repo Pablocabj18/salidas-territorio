@@ -1,10 +1,10 @@
 import { asignacionesDemo, campanasDemo, registrosDemo } from "../data/demo";
-import type { Asignacion, Campana, ConfiguracionOperacion, DatosAplicacion, ProgresoCuadra, RegistroSalida, ReservaTerritorial, SolicitudTerritorio } from "../types/domain";
+import type { AdministradorCorreo, Asignacion, Campana, ConfiguracionOperacion, DatosAplicacion, ProgresoCuadra, RegistroSalida, ReservaTerritorial, SolicitudTerritorio } from "../types/domain";
 
 const STORAGE_KEY = "sf-territorios-datos-v3";
 
 function iniciales(): DatosAplicacion {
-  return { registros: registrosDemo(), asignaciones: asignacionesDemo(), campanas: campanasDemo(), progresoCuadras: [], solicitudes: [], reservas: [], configuracion: [] };
+  return { registros: registrosDemo(), asignaciones: asignacionesDemo(), campanas: campanasDemo(), progresoCuadras: [], solicitudes: [], reservas: [], configuracion: [], administradores: [] };
 }
 
 export function obtenerDatosLocales(): DatosAplicacion {
@@ -24,6 +24,7 @@ export function obtenerDatosLocales(): DatosAplicacion {
       solicitudes: datos.solicitudes ?? [],
       reservas: datos.reservas ?? [],
       configuracion: datos.configuracion ?? [],
+      administradores: datos.administradores ?? [],
     };
   } catch {
     return iniciales();
@@ -32,6 +33,18 @@ export function obtenerDatosLocales(): DatosAplicacion {
 
 export function guardarDatosLocales(datos: DatosAplicacion) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(datos));
+}
+
+export function guardarAdministradorLocal(administrador: AdministradorCorreo) {
+  const datos = obtenerDatosLocales();
+  datos.administradores = [...datos.administradores.filter((item) => item.id !== administrador.id), administrador];
+  guardarDatosLocales(datos);
+}
+
+export function quitarAdministradorLocal(id: string) {
+  const datos = obtenerDatosLocales();
+  datos.administradores = datos.administradores.filter((item) => item.id !== id);
+  guardarDatosLocales(datos);
 }
 
 export function guardarRegistroLocal(registro: Omit<RegistroSalida, "id">) {

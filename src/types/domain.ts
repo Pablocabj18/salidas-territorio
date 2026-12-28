@@ -43,6 +43,16 @@ export interface UsuarioSesion {
   email: string;
   foto?: string;
   rol: RolUsuario;
+  /** Cargado desde la consola de Firebase: puede dar y quitar el permiso de administrador. */
+  principal?: boolean;
+}
+
+export interface AdministradorCorreo {
+  /** Correo de Google en minúsculas. */
+  id: string;
+  nombre: string;
+  creadoPor?: string;
+  creadoEn?: string;
 }
 
 export interface Asignacion {
@@ -149,4 +159,5 @@ export interface DatosAplicacion {
   solicitudes: SolicitudTerritorio[];
   reservas: ReservaTerritorial[];
   configuracion: ConfiguracionOperacion[];
+  administradores: AdministradorCorreo[];
 }

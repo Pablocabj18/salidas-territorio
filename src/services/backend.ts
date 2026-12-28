@@ -3,8 +3,9 @@ import { validarVersion } from "../utils/recorrido";
 import type { Auth } from "firebase/auth";
 import type { Firestore, Unsubscribe } from "firebase/firestore";
 import firebaseConfig, { firebaseConfigurado } from "../config/firebase";
-import type { Asignacion, Campana, ConfiguracionOperacion, DatosAplicacion, EstadoCuadra, EstadoDatos, ProgresoCuadra, RegistroSalida, ReservaTerritorial, SolicitudTerritorio, UsuarioSesion } from "../types/domain";
+import type { AdministradorCorreo, Asignacion, Campana, ConfiguracionOperacion, DatosAplicacion, EstadoCuadra, EstadoDatos, ProgresoCuadra, RegistroSalida, ReservaTerritorial, SolicitudTerritorio, UsuarioSesion } from "../types/domain";
 import { preferirRedireccionAuth } from "../utils/auth";
+import { normalizarCorreo } from "../utils/permisos";
 import {
   actualizarAsignacionLocal,
   actualizarCampanaLocal,
@@ -13,11 +14,13 @@ import {
   crearSolicitudLocal,
   completarAsignacionLocal,
   eliminarAsignacionLocal,
+  guardarAdministradorLocal,
   guardarAsignacionLocal,
   guardarCampanaLocal,
   guardarRegistroLocal,
   obtenerDatosLocales,
   guardarConfiguracionLocal,
+  quitarAdministradorLocal,
   resolverSolicitudLocal,
 } from "./registros";
 
@@ -57,7 +60,7 @@ export async function iniciarBackend(observar: Observador, observarEstado: Obser
   });
   auth = authModule.getAuth(app);
   void authModule.getRedirectResult(auth).catch(informarError);
-  const datos: DatosAplicacion = { registros: [], asignaciones: [], campanas: [], progresoCuadras: [], solicitudes: [], reservas: [], configuracion: [] };
+  const datos: DatosAplicacion = { registros: [], asignaciones: [], campanas: [], progresoCuadras: [], solicitudes: [], reservas: [], configuracion: [], administradores: [] };
   const publicar = () => observar({
     registros: [...datos.registros],
     asignaciones: [...datos.asignaciones],
@@ -66,6 +69,7 @@ export async function iniciarBackend(observar: Observador, observarEstado: Obser
     solicitudes: [...datos.solicitudes],
     reservas: [...datos.reservas],
     configuracion: [...datos.configuracion],
+    administradores: [...datos.administradores],
   });
   const subs: Unsubscribe[] = [];
   let cancelarSolicitudes: Unsubscribe | null = null;
@@ -97,6 +101,7 @@ export async function iniciarBackend(observar: Observador, observarEstado: Obser
     subsAdmin.splice(0).forEach((cancelar) => cancelar());
     datos.registros = [];
     datos.campanas = [];
+    datos.administradores = [];
   };
 
   subs.push(authModule.onAuthStateChanged(auth, async (user) => {
@@ -126,11 +131,18 @@ export async function iniciarBackend(observar: Observador, observarEstado: Obser
     try {
       const admin = await firestoreModule.getDoc(firestoreModule.doc(db!, "administradores", user.uid));
       if (usuarioActual !== sesion) return;
-      if (admin.exists() && admin.data().activo === true) {
-        usuarioActual = { ...sesion, rol: "administrador" };
+      const principal = admin.exists() && admin.data().activo === true;
+      const porCorreo = !principal && await tienePermisoPorCorreo(sesion.email);
+      if (usuarioActual !== sesion) return;
+      if (principal || porCorreo) {
+        usuarioActual = { ...sesion, rol: "administrador", principal };
         observarUsuario(usuarioActual);
         escuchar<RegistroSalida>("registros", "registros", subsAdmin);
         escuchar<Campana>("campanas", "campanas", subsAdmin);
+        if (principal) subsAdmin.push(firestoreModule.onSnapshot(firestoreModule.collection(db!, "administradoresCorreo"), (snapshot) => {
+          datos.administradores = snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as AdministradorCorreo));
+          publicar();
+        }, (error) => console.warn("No se pudo leer la lista de administradores", error)));
       }
     } catch (error) {
       if (usuarioActual !== sesion) return;
@@ -150,6 +162,17 @@ export async function iniciarBackend(observar: Observador, observarEstado: Obser
     dejarDatosAdmin();
     subs.forEach((cancelar) => cancelar());
   };
+}
+
+async function tienePermisoPorCorreo(email: string) {
+  if (!email || !db || !firestoreSdk) return false;
+  try {
+    return (await firestoreSdk.getDoc(firestoreSdk.doc(db, "administradoresCorreo", normalizarCorreo(email)))).exists();
+  } catch (error) {
+    // Con las reglas anteriores esta lectura está prohibida: equivale a no tener el permiso.
+    if ((error as { code?: string }).code === "permission-denied") return false;
+    throw error;
+  }
 }
 
 function exigirAdmin() {
@@ -189,6 +212,31 @@ export async function cerrarSesion() {
   if (!auth || !authSdk) return;
   dejarDatosAdmin();
   await authSdk.signOut(auth);
+}
+
+function exigirPrincipal() {
+  const firestore = exigirAdmin();
+  if (!usuarioActual?.principal) throw new Error("Solo un administrador principal puede cambiar los permisos.");
+  return firestore;
+}
+
+function explicarPermiso(error: unknown): never {
+  if ((error as { code?: string }).code === "permission-denied") throw new Error("Firebase no permitió el cambio. Revisá que las reglas nuevas estén publicadas.");
+  throw error;
+}
+
+export async function agregarAdministrador(correo: string, nombre: string) {
+  const id = normalizarCorreo(correo);
+  const creadoEn = new Date().toISOString();
+  if (!firebaseConfigurado) return guardarAdministradorLocal({ id, nombre, creadoEn });
+  const firestore = exigirPrincipal();
+  await firestoreSdk!.setDoc(firestoreSdk!.doc(firestore, "administradoresCorreo", id), { nombre, creadoPor: usuarioActual!.uid, creadoEn }).catch(explicarPermiso);
+}
+
+export async function quitarAdministrador(id: string) {
+  if (!firebaseConfigurado) return quitarAdministradorLocal(id);
+  const firestore = exigirPrincipal();
+  await firestoreSdk!.deleteDoc(firestoreSdk!.doc(firestore, "administradoresCorreo", id)).catch(explicarPermiso);
 }
 
 export async function guardarRegistro(registro: Omit<RegistroSalida, "id">) {

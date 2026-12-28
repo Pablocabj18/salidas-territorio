@@ -153,7 +153,7 @@ h1,h2,p { margin:0; }
 /* Formulario de salida */
 dialog { width:min(590px,calc(100vw - 28px)); border:0; border-radius:10px; padding:0; color:#20231f; background:#f8f6f0; box-shadow:0 20px 70px #0007; }
 dialog::backdrop { background:#222521a8; backdrop-filter:blur(3px); }
-#record-form,#assignment-form,#complete-assignment-form,#campaign-form,#request-form { padding:24px; }
+#record-form,#assignment-form,#complete-assignment-form,#campaign-form,#admin-form,#request-form { padding:24px; }
 .modal-head { display:flex;justify-content:space-between;align-items:start; }.modal-head h2{font-size:23px;margin-top:4px}.modal-head button{border:1px solid var(--line);background:#fff;width:32px;height:32px;border-radius:50%;font-size:20px;cursor:pointer}.modal-copy{font-size:13px;color:#5d625b;margin:12px 0 18px;padding:10px;background:#eeebe3;border-radius:6px}
 .form-grid { display:grid;grid-template-columns:1fr 1fr;gap:13px; }.form-grid label{font-size:13px;font-weight:800;color:#666960}.form-grid input,.form-grid select,.form-grid textarea{display:block;width:100%;margin-top:5px;border:1px solid var(--line);background:#fff;border-radius:6px;padding:10px;font-size:14px;outline:none}.form-grid input:focus,.form-grid select:focus,.form-grid textarea:focus{border-color:#8e302a;box-shadow:0 0 0 3px #8e302a12}.form-grid textarea{resize:vertical;min-height:65px}.form-grid .full{grid-column:1/-1}.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}.modal-actions button{border:1px solid var(--line);background:#fff;border-radius:6px;padding:10px 16px;font-size:13px;font-weight:800;cursor:pointer}.modal-actions button[type=submit]{background:#222521;color:#fff;border-color:#222521}
 .form-grid label>small { display:block;margin-top:4px;color:#5d625b;font-size:12px;font-weight:500; }.form-grid .field-disabled{opacity:.45}.form-grid .field-disabled input{cursor:not-allowed}
@@ -624,3 +624,11 @@ button:focus-visible,a:focus-visible,summary:focus-visible,.search:focus-within 
   .program-toolbar-actions #program-new-assignment { grid-column:1/-1; order:-1; margin:0; background:#155541; border-color:#155541; color:#fff; font-size:16px; }
   .program-toolbar .program-close { position:absolute; top:0; right:0; }
 }
+
+/* Administradores */
+.admin-item { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; padding:12px 14px; border:1px solid #d8dad3; border-radius:14px; background:#fff; }
+.admin-item div { min-width:0; }
+.admin-item strong,.admin-item small { display:block; overflow-wrap:anywhere; }
+.admin-item strong { font-size:17px; }
+.admin-item small { margin-top:2px; font-size:14px; color:#5d625b; }
+.admin-item button { flex:none; min-height:44px; padding:8px 14px; border:1px solid #9d2e29; border-radius:10px; background:#fff; color:#9d2e29; font-size:15px; font-weight:650; cursor:pointer; }

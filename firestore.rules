@@ -2,10 +2,22 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isAdmin() {
+    // Administradores principales: se cargan solo desde la consola de Firebase, por UID.
+    function isPrincipal() {
       return request.auth != null
         && exists(/databases/$(database)/documents/administradores/$(request.auth.uid))
         && get(/databases/$(database)/documents/administradores/$(request.auth.uid)).data.activo == true;
+    }
+
+    // Administradores dados de alta desde la aplicación, por correo verificado de Google.
+    function isAdminPorCorreo() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/administradoresCorreo/$(request.auth.token.email.lower()));
+    }
+
+    function isAdmin() {
+      return isPrincipal() || isAdminPorCorreo();
     }
 
     function validTerritory(id) {
@@ -21,6 +33,22 @@ service cloud.firestore {
     match /administradores/{uid} {
       allow read: if request.auth != null && request.auth.uid == uid;
       allow write: if false;
+    }
+
+    match /administradoresCorreo/{correo} {
+      allow get: if isPrincipal() || (request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == correo);
+      allow list: if isPrincipal();
+      allow create, update: if isPrincipal()
+        && correo == correo.lower()
+        && correo.matches('[^@ ]+@[^@ ]+[.][^@ ]+')
+        && request.resource.data.keys().hasOnly(['nombre', 'creadoPor', 'creadoEn'])
+        && request.resource.data.nombre is string
+        && request.resource.data.nombre.size() > 0
+        && request.resource.data.nombre.size() <= 60
+        && request.resource.data.creadoPor == request.auth.uid;
+      allow delete: if isPrincipal();
     }
 
     match /registros/{id} {

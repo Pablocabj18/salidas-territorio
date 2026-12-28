@@ -18,7 +18,9 @@ import {
   guardarCampana,
   guardarConfiguracion,
   guardarRegistro,
+  agregarAdministrador,
   iniciarBackend,
+  quitarAdministrador,
   iniciarSesion,
   resolverSolicitud,
 } from "./services/backend";
@@ -28,7 +30,7 @@ import type { AlcanceSolicitud, Asignacion, Categoria, ConfiguracionOperacion, D
 import { modoDemo } from "./config/firebase";
 import { agruparCercanos, cuandoEs, idsDeSalida, proximasSalidas } from "./utils/proximas";
 import { panelAyuda } from "./views/ayuda";
-import { panelPermitido, tienePermisoAdmin } from "./utils/permisos";
+import { correoValido, normalizarCorreo, panelPermitido, tienePermisoAdmin } from "./utils/permisos";
 import { desplazarDias, fechaIsoLocal, parsearTerritorios, rangoSemana } from "./utils/programa";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -67,7 +69,7 @@ let inicioResuelto = territorioEnUrl >= 1 && territorioEnUrl <= 96;
 let mapaInicializado = false;
 // Con Firebase se empieza vacío: los datos de ejemplo no deben verse como reales mientras carga.
 let datosAplicacion: DatosAplicacion = firebaseConfigurado
-  ? { registros: [], asignaciones: [], campanas: [], progresoCuadras: [], solicitudes: [], reservas: [], configuracion: [] }
+  ? { registros: [], asignaciones: [], campanas: [], progresoCuadras: [], solicitudes: [], reservas: [], configuracion: [], administradores: [] }
   : obtenerDatosLocales();
 let estadoDatos: EstadoDatos = { modo: "local", conectado: true, configurado: firebaseConfigurado, mensaje: "Cargando datos" };
 let usuario: UsuarioSesion | null = null;
@@ -79,6 +81,10 @@ let asignacionFinalizandoId: string | null = null;
 
 const fechaCorta = new Intl.DateTimeFormat("es-AR", { day: "numeric", month: "short" });
 const mesNombre = new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric" });
+
+function esPrincipal() {
+  return esAdmin() && (!firebaseConfigurado || Boolean(usuario?.principal));
+}
 
 function esAdmin() {
   return tienePermisoAdmin(usuario?.rol, firebaseConfigurado, modoDemo);
@@ -300,7 +306,7 @@ function render() {
     <dialog id="route-summary"><div class="route-result"><h2></h2><p></p><small>Avance del período · Los cambios ya se guardaron.</small>
     <button id="route-done" class="walk-link">Finalizar recorrido</button>
     <button id="route-pause">Pausar y salir</button><button id="route-back">Seguir recorriendo</button></div></dialog>
-    ${admin ? modalRegistro() + modalAsignacion() + modalFinalizarAsignacion() + modalCampana() : ""}${modalSolicitud()}${modalPrograma()}`;
+    ${admin ? modalRegistro() + modalAsignacion() + modalFinalizarAsignacion() + modalCampana() + (esPrincipal() ? modalAdministrador() : "") : ""}${modalSolicitud()}${modalPrograma()}`;
   iniciarMapa(filtrados);
   bindEvents();
   bindCartel();
@@ -519,7 +525,20 @@ function panelMas() {
       <h3 class="group-label">Administración</h3>
       <div class="more-list"><button id="open-program">Gestionar programa →</button>
       <button id="new-record-inline">Registrar salida →</button></div>
-` : ""}`;
+` : ""}
+    ${esPrincipal() ? listaAdministradores() : ""}`;
+}
+
+function listaAdministradores() {
+  const personas = [...datosAplicacion.administradores].sort((a, b) => a.nombre.localeCompare(b.nombre));
+  return `<h3 class="group-label">Administradores</h3>
+    <p class="panel-help">Pueden organizar salidas y aprobar pedidos. Solo vos podés agregar o quitar personas.</p>
+    ${personas.map((persona) => `<div class="admin-item"><div><strong>${escaparHtml(persona.nombre)}</strong><small>${escaparHtml(persona.id)}</small></div><button type="button" data-remove-admin="${escaparHtml(persona.id)}" aria-label="Quitar a ${escaparHtml(persona.nombre)}">Quitar</button></div>`).join("") || '<p class="empty">Todavía no agregaste a nadie.</p>'}
+    <button class="walk-link" id="new-admin">+ Agregar administrador</button>`;
+}
+
+function modalAdministrador() {
+  return `<dialog id="admin-dialog"><form id="admin-form" method="dialog"><div class="modal-head"><h2>Agregar administrador</h2><button type="button" data-close="admin-dialog" aria-label="Cerrar">×</button></div><p class="modal-copy">Va a poder crear y borrar salidas, aprobar pedidos y ver los registros.</p><div class="form-grid"><label class="full">Nombre<input required name="nombre" maxlength="60" autocomplete="off" placeholder="Nombre y apellido"></label><label class="full">Correo de Google<input required name="correo" type="email" maxlength="120" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="nombre@gmail.com"><small>El mismo con el que toca “Ingresar”.</small></label></div><div class="modal-actions"><button type="button" data-close="admin-dialog">Cancelar</button><button type="submit">Agregar</button></div></form></dialog>`;
 }
 
 function tarjetaAsignacion(asignacion: Asignacion) {
@@ -1497,6 +1516,33 @@ function bindEvents() {
   document.querySelector("#new-assignment")?.addEventListener("click",()=>{asignacionEditandoId=null;render();document.querySelector<HTMLDialogElement>("#assignment-dialog")?.showModal();});
   document.querySelector("#program-new-assignment")?.addEventListener("click",()=>{asignacionEditandoId=null;render();document.querySelector<HTMLDialogElement>("#assignment-dialog")?.showModal();});
   document.querySelector("#program-duplicate-week")?.addEventListener("click",async()=>{try{await duplicarSemanaAnterior();}catch(error){mostrarError(error);}});
+  document.querySelector("#new-admin")?.addEventListener("click", () => document.querySelector<HTMLDialogElement>("#admin-dialog")?.showModal());
+  document.querySelector<HTMLFormElement>("#admin-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const data = new FormData(form);
+    const nombre = String(data.get("nombre")).trim();
+    const correo = normalizarCorreo(String(data.get("correo")));
+    if (!nombre) return alert("Escribí el nombre de la persona.");
+    if (!correoValido(correo)) return alert("Revisá el correo: tiene que ser como nombre@gmail.com.");
+    if (datosAplicacion.administradores.some((item) => item.id === correo)) return alert("Esa persona ya es administradora.");
+    if (!confirm(`¿Darle permiso de administrador a ${nombre} (${correo})?`)) return;
+    const enviar = form.querySelector<HTMLButtonElement>("button[type=submit]");
+    if (enviar) enviar.disabled = true;
+    try {
+      await agregarAdministrador(correo, nombre);
+      form.closest("dialog")?.close();
+      refrescarDatosLocales();
+      render();
+    } catch (error) { mostrarError(error); if (enviar) enviar.disabled = false; }
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-remove-admin]").forEach((boton) => boton.addEventListener("click", async () => {
+    const id = boton.dataset.removeAdmin!;
+    if (!confirm(`¿Quitarle el permiso de administrador a ${id}?`)) return;
+    boton.disabled = true;
+    try { await quitarAdministrador(id); refrescarDatosLocales(); render(); }
+    catch (error) { mostrarError(error); boton.disabled = false; }
+  }));
   document.querySelector("#new-campaign")?.addEventListener("click",()=>document.querySelector<HTMLDialogElement>("#campaign-dialog")?.showModal());
   document.querySelector("#request-from-planning")?.addEventListener("click",pedirTerritorio);
   document.querySelectorAll<HTMLButtonElement>("[data-close]:not([data-close=request-dialog])").forEach((boton)=>boton.addEventListener("click",()=>document.querySelector<HTMLDialogElement>(`#${boton.dataset.close}`)?.close()));

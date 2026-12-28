@@ -67,7 +67,8 @@ Colecciones usadas:
 - `reservas`: versión pública sin identidad para pintar el mapa;
 - `reservasPrivadas`: relación entre la reserva y el UID, protegida por reglas;
 - `configuracion`: período desde el cual se calcula la cobertura por cuadras;
-- `administradores`: lista privada de UID autorizados.
+- `administradores`: UID de los administradores principales, que se cargan solo desde la consola de Firebase (`activo: true`);
+- `administradoresCorreo`: administradores que un principal da de alta desde Administrar, por correo de Google. No pueden dar permisos a otros.
 
 Flujo de una solicitud:
 
