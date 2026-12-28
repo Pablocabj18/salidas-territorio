@@ -2,8 +2,9 @@ type Paso = "cuadras" | "datos" | "mapa";
 
 const TEXTOS: Record<Paso, string> = { cuadras: "Cargando las cuadras…", datos: "Buscando las salidas…", mapa: "Preparando el mapa…" };
 const pendientes = new Set<Paso>(["cuadras", "datos", "mapa"]);
-/** Tiempo para llegar a ver los dibujos aunque todo cargue enseguida. */
-const MINIMO = 3500;
+/** Tiempo para llegar a ver los dibujos aunque todo cargue enseguida; ya vistos en el día, alcanza con uno corto. */
+const MINIMO = document.documentElement.classList.contains("carga-corta") ? 1000 : 3500;
+const MAXIMO_SIN_CONEXION = 3500;
 const MAXIMO = 7000;
 let inicio = 0;
 const pantalla = document.querySelector<HTMLElement>("#carga");
@@ -12,6 +13,7 @@ function terminar() {
   if (!pantalla || pantalla.classList.contains("lista")) return;
   document.querySelector("#app")?.removeAttribute("inert");
   pantalla.classList.add("lista");
+  try { localStorage.setItem("carga-vista", new Date().toDateString()); } catch { /* sin almacenamiento */ }
   window.dispatchEvent(new Event("app-lista"));
   window.setTimeout(() => pantalla.remove(), 350);
 }
@@ -47,5 +49,5 @@ export function pasoListo(paso: Paso) {
 export function iniciarCarga() {
   inicio = performance.now();
   mostrarAvance();
-  window.setTimeout(terminar, navigator.onLine ? MAXIMO : MINIMO);
+  window.setTimeout(terminar, navigator.onLine ? MAXIMO : MAXIMO_SIN_CONEXION);
 }

@@ -40,6 +40,7 @@
         #carga .e6 { display:block; left:0%;top:47.5%;width:16.89%; }
         #carga .e7 { display:block; left:43.11%;top:64%;width:15.56%; }
       }
+      .carga-corta #carga .escena { animation-duration:.25s; animation-delay:calc(var(--orden) * .05s); }
       @keyframes carga-escena { from { opacity:0; transform:scale(.8); } }
       #carga strong { font-size:30px; line-height:1.1; letter-spacing:-.02em; }
       #carga span { font-size:18px; color:#5d625b; }
@@ -55,6 +56,10 @@
     </style>
   </head>
   <body>
+    <script>
+      // La carga completa se ve una vez por día; las siguientes son cortas.
+      try { if (localStorage.getItem("carga-vista") === new Date().toDateString()) document.documentElement.classList.add("carga-corta"); } catch (e) { /* sin almacenamiento */ }
+    </script>
     <div id="carga">
       <!-- Dibujos propios: no usan material de jw.org ni de otras aplicaciones. -->
       <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><clipPath id="c0"><circle cx="102" cy="82" r="80"/></clipPath><clipPath id="c1"><circle cx="222" cy="134" r="58"/></clipPath><clipPath id="c2"><circle cx="88" cy="222" r="72"/></clipPath><clipPath id="c3"><circle cx="208" cy="252" r="64"/></clipPath><clipPath id="c4"><circle cx="104" cy="334" r="58"/></clipPath></defs></svg>

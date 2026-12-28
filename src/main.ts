@@ -991,11 +991,15 @@ function crearCapas(map: Map) {
   map.addLayer({id:"territorios-selected",type:"line",source:"territorios",paint:{
     "line-color":"#2b2f2a","line-width":4,
   }});
-  map.addLayer({id:"territorios-labels",type:"symbol",source:"centros",layout:{
-    "text-field":["to-string",["get","id"]],"text-font":["Noto Sans Bold"],"text-size":["interpolate",["linear"],["zoom"],12,11,16,14,19,17],"text-allow-overlap":true,
+  // De lejos se muestran los números que entran sin pisarse; los de la semana y el elegido van aparte y están siempre.
+  const numeros=(id:string,siempre:boolean):any=>({id,type:"symbol",source:"centros",layout:{
+    "text-field":["to-string",["get","id"]],"text-font":["Noto Sans Bold"],"text-size":["interpolate",["linear"],["zoom"],12,siempre?10:11,13,siempre?14:12,16,siempre?16:14,19,17],
+    "text-allow-overlap":siempre||["step",["zoom"],false,14.4,true],"text-padding":1,
     "icon-image":["step",["zoom"],"",14.4,"pastilla"],"icon-text-fit":"both","icon-text-fit-padding":[1,5,1,5],"icon-allow-overlap":true,
   },paint:{"text-color":"#141615","text-halo-color":"rgba(255,255,255,.96)","text-halo-width":2.2}});
-  map.addLayer({id:"territorios-status",type:"circle",source:"centros",layout:{visibility:"none"},paint:{
+  map.addLayer(numeros("territorios-labels",false));
+  map.addLayer(numeros("territorios-labels-semana",true));
+  map.addLayer({id:"territorios-status",type:"circle",source:"centros",minzoom:12.4,layout:{visibility:"none"},paint:{
     "circle-radius":["interpolate",["linear"],["zoom"],12,2.5,17,4],"circle-color":["get","statusColor"],"circle-stroke-color":"#fff","circle-stroke-width":1.5,"circle-translate":[10,-10],
   }});
   map.addLayer({id:"cuadras-fill",type:"fill",source:"cuadras",minzoom:14.6},"territorios-labels");
@@ -1070,13 +1074,18 @@ function pintarMapa() {
   const color:any=colores.size?["match",["get","id"],...[...colores].flat(),base]:base;
   const programado=enLista(salidas.flatMap(idsDeSalida));
   const actual=enLista(actuales);
+  const haySalidas=salidas.length>0;
   mapa.setPaintProperty("territorios-fill","fill-color",modoCampana
     ?["match",["get","campanaEstado"],"completo","#35a768","pendiente","#f0a52b","#a7aaa4"]
     :color);
-  mapa.setPaintProperty("territorios-fill","fill-opacity",modoCampana?["case",marcado,.52,.34]:["case",actual,.6,programado,.38,marcado,.24,esAdmin()?.12:.07]);
+  mapa.setPaintProperty("territorios-fill","fill-opacity",modoCampana?["case",marcado,.52,.34]:["case",actual,.68,programado,.48,marcado,.24,esAdmin()?(haySalidas?.07:.12):(haySalidas?.03:.07)]);
   mapa.setPaintProperty("territorios-line","line-color",color);
-  mapa.setPaintProperty("territorios-line","line-width",["case",marcado,4,actual,4,programado,3,esAdmin()?2:1.4]);
-  mapa.setPaintProperty("territorios-line","line-opacity",["case",marcado,1,.82]);
+  mapa.setPaintProperty("territorios-line","line-width",["case",marcado,4,actual,4.5,programado,3.5,esAdmin()?(haySalidas?1.5:2):(haySalidas?1.1:1.4)]);
+  mapa.setPaintProperty("territorios-line","line-opacity",["case",marcado,1,programado,1,haySalidas?.55:.82]);
+  mapa.setLayoutProperty("territorios-line","line-sort-key",["case",programado,1,0]);
+  const destacado=["any",marcado,programado] as any;
+  mapa.setFilter("territorios-labels",["!",destacado]);
+  mapa.setFilter("territorios-labels-semana",destacado);
   mapa.setFilter("territorios-selected",marcado);
   mapa.setLayoutProperty("territorios-status","visibility",esAdmin()?"visible":"none");
   ["cuadras-fill","cuadras-line","cuadras-labels"].forEach((capa)=>mapa!.setFilter(capa,["==",["get","territorioId"],territorioMarcado()]));
