@@ -594,3 +594,24 @@ button:focus-visible,a:focus-visible,summary:focus-visible,.search:focus-within 
   .brand-text strong { font-size:18px; }
 }
 @media (max-width:359px) { .map-selection-card.collapsed .route-start { width:92px; padding:4px 8px; white-space:normal; line-height:1.15; } }
+
+/* Ayuda */
+.ayuda-tema { margin-bottom:12px; border:1px solid #d8dad3; border-radius:16px; background:#fff; }
+.ayuda-tema summary { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:64px; padding:12px 18px; font-size:19px; font-weight:700; cursor:pointer; list-style:none; }
+.ayuda-tema summary::-webkit-details-marker { display:none; }
+.ayuda-tema summary svg { width:26px; height:26px; flex:none; fill:none; stroke:#155541; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round; transition:transform .2s; }
+.ayuda-tema[open] summary svg { transform:rotate(180deg); }
+.ayuda-tema ol { margin:0; padding:0 18px; list-style:none; counter-reset:paso; }
+.ayuda-tema li { position:relative; padding:0 0 20px 46px; counter-increment:paso; }
+.ayuda-tema li:before { content:counter(paso); position:absolute; left:0; top:0; display:grid; place-items:center; width:32px; height:32px; border-radius:50%; background:#155541; color:#fff; font-size:17px; font-weight:700; }
+.ayuda-tema li p { padding-top:3px; font-size:18px; line-height:1.5; }
+.ayuda-tema>.walk-link { width:calc(100% - 36px); margin:0 18px 18px; }
+.ayuda-dibujo { margin-top:10px; padding:14px; border-radius:12px; background:#f1f2ed; text-align:center; pointer-events:none; }
+.dibujo-boton,.dibujo-aviso { display:inline-block; padding:11px 18px; border-radius:12px; background:#155541; color:#fff; font-size:16px; font-weight:650; }
+.dibujo-boton.claro { background:#fff; color:#155541; border:1px solid #155541; }
+.dibujo-boton.oscuro { background:#222521; }
+.dibujo-aviso { background:#fff; color:#9d2e29; }
+.dibujo-aviso .nav-aviso { position:static; }
+.dibujo-mapa { display:block; width:100%; max-width:260px; margin:auto; }
+/* En papel no hay botones de edición: la planilla conserva sus anchos originales. */
+@media print { .program-table .col-meeting { width:40%; } .program-table .col-groups { width:10%; } }

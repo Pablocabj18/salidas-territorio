@@ -27,6 +27,7 @@ import { diasTranscurridos, diferenciaPorcentual, perteneceAlMes, promedio, terr
 import type { AlcanceSolicitud, Asignacion, Categoria, ConfiguracionOperacion, DatosAplicacion, EstadoCuadra, EstadoDatos, Modalidad, RegistroSalida, SolicitudTerritorio, Territorio, UsuarioSesion } from "./types/domain";
 import { modoDemo } from "./config/firebase";
 import { agruparCercanos, cuandoEs, idsDeSalida, proximasSalidas } from "./utils/proximas";
+import { panelAyuda } from "./views/ayuda";
 import { panelPermitido, tienePermisoAdmin } from "./utils/permisos";
 import { desplazarDias, fechaIsoLocal, parsearTerritorios, rangoSemana } from "./utils/programa";
 
@@ -39,7 +40,7 @@ const GEO_BOUNDS = {
   west: -62.1238658,
   east: -62.0938876,
 };
-type Panel = "propios" | "mas" | "mapa" | "estadisticas" | "planificacion" | "informe";
+type Panel = "ayuda" | "propios" | "mas" | "mapa" | "estadisticas" | "planificacion" | "informe";
 type Estado = "Al dia" | "Atencion" | "Atrasado" | "Sin datos";
 
 const territorioEnUrl = Number(new URLSearchParams(location.search).get("t"));
@@ -60,6 +61,7 @@ let siguiendoUbicacion = false;
 let idsVisibles = new Set<number>();
 let salidaCartelId: string | null = null;
 let encuadrePendiente = false;
+let ayudaAbierta = -1;
 let carteles: Marker[] = [];
 let inicioResuelto = territorioEnUrl >= 1 && territorioEnUrl <= 96;
 let mapaInicializado = false;
@@ -255,7 +257,7 @@ function render() {
     <header class="topbar">
       <a class="brand" href="#" aria-label="Territorios Oeste, San Francisco"><span class="brand-mark">${icono("mapa")}</span><span class="brand-text"><strong>Territorios</strong><small>Oeste · San Francisco</small></span></a>
       <nav class="main-nav" aria-label="Secciones">
-        ${navButton("mapa", "Mapa")}${navButton("planificacion", "Salidas")}${navButton("propios", "Mis territorios", respuestasSinVer().length)}${admin ? navButton("mas", "Administrar", datosAplicacion.solicitudes.filter((s) => s.estado === "Pendiente").length) : ""}
+        ${navButton("mapa", "Mapa")}${navButton("planificacion", "Salidas")}${navButton("propios", "Mis territorios", respuestasSinVer().length)}${admin ? navButton("mas", "Administrar", datosAplicacion.solicitudes.filter((s) => s.estado === "Pendiente").length) : navButton("ayuda", "Ayuda")}
       </nav>
       <div class="header-actions">
         ${admin || (estadoDatos.modo === "firebase" && !estadoDatos.conectado) ? `<button id="data-status" class="sync-pill ${estadoDatos.conectado ? "online" : "offline"}" title="${estadoDatos.mensaje}"><i></i>${estadoDatos.modo === "firebase" ? (estadoDatos.conectado ? "Sincronizado" : "Sin conexión") : firebaseConfigurado ? "Conectando" : "Demo local"}</button>` : ""}
@@ -293,7 +295,7 @@ function render() {
           <div class="map-footer"><span><i class="pulse"></i> ${filtrados.length} territorios visibles</span><span>Cartografía © OpenStreetMap · límites: KML del 28/09/2026</span></div>
         </div>
       </section>
-      <aside class="detail-panel">${panelActivo === "mapa" ? panelMapa(actual, metrica) : panelActivo === "estadisticas" ? panelTerritorio(actual, metrica) : panelActivo === "planificacion" ? panelPlanificacion() : panelActivo === "propios" ? panelPropios() : panelActivo === "mas" ? panelMas() : panelInforme(global)}</aside>
+      <aside class="detail-panel">${panelActivo === "mapa" ? panelMapa(actual, metrica) : panelActivo === "estadisticas" ? panelTerritorio(actual, metrica) : panelActivo === "planificacion" ? panelPlanificacion() : panelActivo === "propios" ? panelPropios() : panelActivo === "ayuda" ? panelAyuda(ayudaAbierta) : panelActivo === "mas" ? panelMas() : panelInforme(global)}</aside>
     </main>
     <dialog id="route-summary"><div class="route-result"><h2></h2><p></p><small>Avance del período · Los cambios ya se guardaron.</small>
     <button id="route-done" class="walk-link">Finalizar recorrido</button>
@@ -305,8 +307,9 @@ function render() {
   atenderPendientes();
 }
 
-function icono(nombre: "propios"|"mas"|"mapa"|"estadisticas"|"planificacion"|"informe"|"ubicacion"|"encuadrar"|"compartir") {
+function icono(nombre: "ayuda"|"propios"|"mas"|"mapa"|"estadisticas"|"planificacion"|"informe"|"ubicacion"|"encuadrar"|"compartir") {
   const paths = {
+    ayuda:`<circle cx="12" cy="12" r="9"/><path d="M9.4 9.2a2.7 2.7 0 1 1 4 2.4c-.9.5-1.4 1-1.4 2M12 16.8v.2"/>`,
     propios:'<path d="M6 4h12v17l-6-4-6 4Z"/>',
     mas:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
     mapa:'<path d="m3 6 5-3 8 3 5-3v15l-5 3-8-3-5 3V6Z"/><path d="M8 3v15M16 6v15"/>',
@@ -319,7 +322,7 @@ function icono(nombre: "propios"|"mas"|"mapa"|"estadisticas"|"planificacion"|"in
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[nombre]}</svg>`;
 }
-function navButton(panel: Panel, texto: string, avisos = 0) { return `<button data-panel="${panel}" class="nav-button ${panelActivo === panel || (panel === "mas" && ["informe","estadisticas"].includes(panelActivo)) ? "active" : ""}">${icono(panel)}<span>${texto}</span>${avisos ? `<b class="nav-aviso" aria-label="${avisos} sin ver">${avisos}</b>` : ""}</button>`; }
+function navButton(panel: Panel, texto: string, avisos = 0) { return `<button data-panel="${panel}" class="nav-button ${panelActivo === panel || (panel === "mas" && ["informe","estadisticas","ayuda"].includes(panelActivo)) ? "active" : ""}">${icono(panel)}<span>${texto}</span>${avisos ? `<b class="nav-aviso" aria-label="${avisos} sin ver">${avisos}</b>` : ""}</button>`; }
 
 function claveRespuestas() { return "territorios:respuestas-vistas:" + (usuario?.uid ?? "visitante"); }
 
@@ -508,7 +511,8 @@ function panelMas() {
     <div class="request-list">${datosAplicacion.solicitudes.filter(s=>["Pendiente","Aprobada"].includes(s.estado)).sort((a,b)=>b.estado.localeCompare(a.estado)).map(tarjetaSolicitud).join("") || '<p class="empty">No hay pedidos activos.</p>'}</div>
     <h3 class="group-label">Informes</h3>
     <div class="more-list"><button data-panel="estadisticas">Estadísticas · T${seleccionado} →</button>
-    <button data-panel="informe">Informe mensual →</button></div>
+    <button data-panel="informe">Informe mensual →</button>
+    <button data-panel="ayuda">Ayuda para publicadores →</button></div>
     <h3 class="group-label">Campañas</h3>
     ${campana ? `<div class="campaign-card"><div class="campaign-heading"><span>CAMPAÑA ACTIVA</span><b>${escaparHtml(campana.nombre)}</b></div><strong>${campana.completados.length}<small>/${campana.territorioIds.length}</small></strong><div class="report-progress"><i style="width:${porcentajeCampana}%"></i></div><p>${porcentajeCampana}% completado · ${formatearRango(campana.desde, campana.hasta)}</p></div>` : '<div class="empty-campaign"><strong>Sin campaña activa</strong></div>'}
     ${puedeEditar ? `<button class="walk-link" id="new-campaign">Crear campaña</button>
@@ -1458,6 +1462,11 @@ function bindEvents() {
     tarjetaMinimizada = window.innerWidth <= 760;
     encuadrePendiente = true;
     render();
+  }));
+  document.querySelectorAll<HTMLDetailsElement>("[data-ayuda]").forEach((tema) => tema.addEventListener("toggle", () => {
+    const indice = Number(tema.dataset.ayuda);
+    if (tema.open) ayudaAbierta = indice;
+    else if (ayudaAbierta === indice) ayudaAbierta = -1;
   }));
   bindBlockEditor();
   bindFicha();
