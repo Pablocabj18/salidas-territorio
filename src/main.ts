@@ -31,6 +31,10 @@ import { modoDemo } from "./config/firebase";
 import { agruparCercanos, colorDia, cuandoEs, idsDeSalida, proximasSalidas } from "./utils/proximas";
 import { cargando, iniciarCarga, pasoListo } from "./utils/carga";
 import { avisosVigentes, claveAviso, conAviso, textoSalida, tieneAviso } from "./utils/avisos";
+import { archivoCalendario, enlaceGoogleCalendar } from "./utils/calendario";
+import { escucharInstalacion, instalarConBoton, modoInstalar } from "./utils/instalar";
+import { sugerirTerritorios } from "./utils/sugerencias";
+import { pasosInstalar, tarjetaInstalar } from "./views/instalar";
 import { panelAyuda } from "./views/ayuda";
 import { correoValido, normalizarCorreo, panelPermitido, tienePermisoAdmin } from "./utils/permisos";
 import { casita, salones } from "./data/salones";
@@ -308,7 +312,7 @@ function render() {
           <div class="map-footer"><span><i class="pulse"></i> ${filtrados.length} territorios visibles</span><span>Cartografía © OpenStreetMap · límites: KML del 28/09/2026</span></div>
         </div>
       </section>
-      <aside class="detail-panel">${panelActivo === "mapa" ? panelMapa(actual, metrica) : panelActivo === "estadisticas" ? panelTerritorio(actual, metrica) : panelActivo === "planificacion" ? panelPlanificacion() : panelActivo === "propios" ? panelPropios() : panelActivo === "ayuda" ? panelAyuda(ayudaAbierta) : panelActivo === "mas" ? panelMas() : panelInforme(global)}</aside>
+      <aside class="detail-panel">${panelActivo === "mapa" ? panelMapa(actual, metrica) : panelActivo === "estadisticas" ? panelTerritorio(actual, metrica) : panelActivo === "planificacion" ? panelPlanificacion() : panelActivo === "propios" ? panelPropios() : panelActivo === "ayuda" ? panelAyuda(ayudaAbierta, modoInstalar() === "no" ? "" : tarjetaInstalar(false)) : panelActivo === "mas" ? panelMas() : panelInforme(global)}</aside>
     </main>
     <dialog id="route-summary"><div class="route-result"><h2></h2><p></p><small>Avance del período · Los cambios ya se guardaron.</small>
     <button id="route-done" class="walk-link">Finalizar recorrido</button>
@@ -453,6 +457,51 @@ function abrirAviso(id: string) {
   form.querySelector("[data-quitar]")?.addEventListener("click", () => void guardar(false, ""));
 }
 
+function agregarAlCalendario(id: string) {
+  const salida = datosAplicacion.asignaciones.find((a) => a.id === id);
+  if (!salida) return;
+  const url = location.origin + location.pathname;
+  const google = enlaceGoogleCalendar(salida, url);
+  // En Android, Google Calendar es el habitual; en Apple cada persona puede usar uno distinto.
+  if (/Android/.test(navigator.userAgent)) { window.open(google, "_blank", "noopener"); return; }
+  const archivo = URL.createObjectURL(new Blob([archivoCalendario(salida, url)], { type: "text/calendar;charset=utf-8" }));
+  const dialogo = abrirDialogo("calendario-dialog", `<h2>Agregar al calendario</h2><p>${fechaLarga(salida.fecha)} · ${escaparHtml(horaCorta(salida.hora))}</p>
+    <a class="walk-link" href="${archivo}" download="salida-${salida.fecha}.ics">${/iPhone|iPad/.test(navigator.userAgent) ? "Calendario del iPhone" : "Calendario de este equipo"}</a>
+    <a class="walk-link secondary" href="${escaparHtml(google)}" target="_blank" rel="noopener noreferrer">Google Calendar</a>
+    <button class="walk-link secondary" data-cerrar>Cancelar</button>`);
+  dialogo.addEventListener("close", () => window.setTimeout(() => URL.revokeObjectURL(archivo), 60_000));
+  dialogo.querySelectorAll("a").forEach((enlace) => enlace.addEventListener("click", () => window.setTimeout(() => dialogo.close(), 300)));
+}
+
+const CLAVE_NO_INSTALAR = "no-instalar";
+function ofrecerInstalar() {
+  return window.innerWidth <= 760 && !localStorage.getItem(CLAVE_NO_INSTALAR) && modoInstalar() !== "no";
+}
+
+async function instalar() {
+  const modo = modoInstalar();
+  if (modo === "iphone" || modo === "android") abrirDialogo("instalar-dialog", pasosInstalar(modo));
+  else if (modo === "boton") {
+    await instalarConBoton();
+    renderDesdeDatos();
+  }
+}
+escucharInstalacion(() => { if (panelActivo === "ayuda" || panelActivo === "planificacion") renderDesdeDatos(); });
+
+/** Última vez que se trabajó, sea por una salida registrada o por cuadras marcadas en un recorrido. */
+function territoriosSugeridos() {
+  const ultimas = new globalThis.Map<number, string>();
+  const anotar = (id: number, fecha: string) => { if (fecha > (ultimas.get(id) ?? "")) ultimas.set(id, fecha); };
+  datosAplicacion.registros.forEach((r) => territoriosDeRegistro(r).forEach((id) => anotar(id, r.fecha)));
+  datosAplicacion.progresoCuadras.filter((c) => c.estado === "Completada").forEach((c) => anotar(c.territorioId, c.fecha));
+  const hoy = fechaIsoLocal(HOY);
+  const ocupados = new Set([
+    ...datosAplicacion.asignaciones.filter((a) => a.estado === "Programada" && !a.suspendida && a.fecha >= hoy && a.id !== asignacionEditandoId).flatMap(territoriosAsignacion),
+    ...datosAplicacion.reservas.filter((r) => r.hasta >= hoy).map((r) => r.territorioId),
+  ]);
+  return sugerirTerritorios(territorios.map(({ id }) => ({ id, ultima: ultimas.get(id) })), ocupados);
+}
+
 function botonWhatsApp(a: Asignacion) {
   return `<a class="whatsapp" target="_blank" rel="noopener noreferrer" href="${escaparHtml(enlaceWhatsApp(textoSalida(a) + "\n"))}">Mandar por WhatsApp</a>`;
 }
@@ -584,6 +633,7 @@ function tarjetaSalida(a: Asignacion, conDia: boolean) {
       ${ids.length ? `<p>${ids.length === 1 ? "Territorio" : "Territorios"} ${ids.join(", ")}</p>` : ""}</div></div>
     <div class="salida-acciones">${territoriosAsignacion(a).map(id => esHoy && !a.suspendida ? `<button data-walk="${id}">Recorrer territorio ${id}</button>` : "").join("")}${!esHoy && salidasDelMapa().some((s) => s.id === a.id) ? `<button data-ver-salida="${escaparHtml(a.id)}">Ver en el mapa</button>` : ""}
     ${punto && !a.suspendida ? `<a href="${enlace}" target="_blank" rel="noopener noreferrer">Cómo llegar</a>` : ""}
+    ${a.tipo !== "Sin salida" && !esHoy && !a.suspendida ? `<button data-calendario="${escaparHtml(a.id)}">Agregar al calendario</button>` : ""}
     ${a.tipo === "Sin salida" ? "" : botonWhatsApp(a) + (esAdmin() ? `<button class="avisar" data-aviso="${escaparHtml(a.id)}">${tieneAviso(a) ? "Cambiar el aviso" : "Avisar un cambio"}</button>` : "")}</div>
   </article>`;
 }
@@ -598,6 +648,7 @@ function panelPlanificacion() {
     <div class="section-title"><span>Próximas salidas</span>${puedeEditar ? '<button id="new-assignment">+ Nueva salida</button>' : ""}</div>
     <div class="assignment-list">${proximas.map((a, i) => tarjetaSalida(a, a.fecha !== proximas[i - 1]?.fecha)).join("") || '<p class="empty">Todavía no hay próximas salidas cargadas.</p>'}</div>
     ${puedeEditar&&finalizadas.length?`<div class="section-title"><span>Finalizadas recientemente</span></div><div class="assignment-list completed-list">${finalizadas.map(tarjetaAsignacion).join("")}</div>`:""}
+    ${ofrecerInstalar() ? tarjetaInstalar(true) : ""}
     ${puedeEditar ? pendientes() : ""}`;
 }
 
@@ -1116,7 +1167,7 @@ function modalRegistro() {
 function modalAsignacion() {
   const manana = new Date(HOY); manana.setDate(manana.getDate() + 1);
   const edicion = asignacionEditandoId ? datosAplicacion.asignaciones.find((item) => item.id === asignacionEditandoId) : undefined;
-  const idsSeleccionados = edicion ? territoriosAsignacion(edicion) : [seleccionado];
+  const idsSeleccionados = edicion ? territoriosAsignacion(edicion) : territorioElegido ? [seleccionado] : [];
   const seleccionados = new Set(idsSeleccionados);
   const tipoActual = edicion ? tipoAsignacion(edicion) : "Salida";
   const tipos: Array<{ valor: NonNullable<Asignacion["tipo"]>; etiqueta: string }> = [
@@ -1133,6 +1184,7 @@ function modalAsignacion() {
     <div id="assignment-territories-field" class="form-field full"><span class="field-label">Territorios</span><div class="territory-picker">
       <div class="territory-picker-summary"><div id="territory-selection" class="territory-selection"></div><strong id="territory-count">${idsSeleccionados.length} seleccionados</strong></div>
       <input type="hidden" name="territorios" value="${idsSeleccionados.join(",")}">
+      <div class="territorios-sugeridos"><strong>Sugeridos: hace más que no se trabajan</strong><div>${territoriosSugeridos().map(({ id, ultima }) => `<button type="button" class="territory-option ${seleccionados.has(id) ? "selected" : ""}" data-territory-option="${id}" aria-pressed="${seleccionados.has(id)}"><b>${id}</b> ${ultima ? `${diasDesde(ultima)} días` : "sin registros"}</button>`).join("") || "<p>Todos están programados o reservados.</p>"}</div></div>
       <label class="territory-search"><span aria-hidden="true">⌕</span><input id="territory-filter" type="search" inputmode="numeric" placeholder="Buscar un número" aria-label="Buscar territorio"></label>
       <div id="territory-options" class="territory-options" aria-label="Elegir territorios">${opcionesTerritorio}</div>
     </div></div>
@@ -1687,6 +1739,9 @@ function bindEvents() {
   ["#new-record-top","#new-record-inline","#new-record-detail"].forEach(id=>document.querySelector(id)?.addEventListener("click",()=>{const campo=dialog?.querySelector<HTMLSelectElement>("[name=territorioId]");if(campo)campo.value=String(seleccionado);dialog?.showModal();}));
   ["#close-dialog","#cancel-dialog"].forEach(id=>document.querySelector(id)?.addEventListener("click",()=>dialog?.close()));
   document.querySelectorAll<HTMLButtonElement>("[data-aviso]").forEach((boton)=>boton.addEventListener("click",()=>abrirAviso(boton.dataset.aviso!)));
+  document.querySelectorAll<HTMLButtonElement>("[data-calendario]").forEach((boton)=>boton.addEventListener("click",()=>agregarAlCalendario(boton.dataset.calendario!)));
+  document.querySelector("[data-instalar]")?.addEventListener("click",()=>void instalar());
+  document.querySelector("[data-no-instalar]")?.addEventListener("click",(evento)=>{localStorage.setItem(CLAVE_NO_INSTALAR,"1");(evento.target as HTMLElement).closest(".instalar")?.remove();});
   document.querySelector("#new-assignment")?.addEventListener("click",()=>{asignacionEditandoId=null;render();document.querySelector<HTMLDialogElement>("#assignment-dialog")?.showModal();});
   document.querySelector("#program-new-assignment")?.addEventListener("click",()=>{asignacionEditandoId=null;render();document.querySelector<HTMLDialogElement>("#assignment-dialog")?.showModal();});
   document.querySelector("#program-duplicate-week")?.addEventListener("click",async()=>{try{await duplicarSemanaAnterior();}catch(error){mostrarError(error);}});
@@ -1746,7 +1801,7 @@ function bindEvents() {
   };
   document.querySelectorAll<HTMLButtonElement>("[data-territory-option]").forEach((boton)=>boton.addEventListener("click",()=>{const id=Number(boton.dataset.territoryOption);if(seleccionTerritorios.has(id))seleccionTerritorios.delete(id);else seleccionTerritorios.add(id);actualizarSelectorTerritorios();}));
   document.querySelector("#territory-selection")?.addEventListener("click",(evento)=>{const boton=(evento.target as HTMLElement).closest<HTMLButtonElement>("[data-remove-territory]");if(!boton)return;seleccionTerritorios.delete(Number(boton.dataset.removeTerritory));actualizarSelectorTerritorios();});
-  document.querySelector<HTMLInputElement>("#territory-filter")?.addEventListener("input",(evento)=>{const filtro=(evento.currentTarget as HTMLInputElement).value.replace(/\D/g,"");document.querySelectorAll<HTMLButtonElement>("[data-territory-option]").forEach((boton)=>boton.hidden=Boolean(filtro)&&!String(boton.dataset.territoryOption).includes(filtro));});
+  document.querySelector<HTMLInputElement>("#territory-filter")?.addEventListener("input",(evento)=>{const filtro=(evento.currentTarget as HTMLInputElement).value.replace(/\D/g,"");document.querySelectorAll<HTMLButtonElement>("#territory-options [data-territory-option]").forEach((boton)=>boton.hidden=Boolean(filtro)&&!String(boton.dataset.territoryOption).includes(filtro));});
   document.querySelector("#assignment-block-options")?.addEventListener("change",(evento)=>{const input=(evento.target as HTMLElement).closest<HTMLInputElement>("input[name=cuadraIds]");if(!input)return;if(input.checked)seleccionCuadras.add(input.value);else seleccionCuadras.delete(input.value);});
   document.querySelector("#select-all-assignment-blocks")?.addEventListener("click",()=>{document.querySelectorAll<HTMLInputElement>("#assignment-block-options input[name=cuadraIds]").forEach((input)=>seleccionCuadras.add(input.value));actualizarSelectorCuadras();});
   actualizarSelectorTerritorios();
