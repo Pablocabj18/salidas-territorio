@@ -409,12 +409,16 @@ function detalleAviso(a: Asignacion) {
   return `<div class="aviso-salida ${a.suspendida ? "suspendida" : ""}"><b>${a.suspendida ? "Se suspende" : "Hay un cambio"}</b>${a.aviso ? `<p>${escaparHtml(a.aviso)}</p>` : ""}</div>`;
 }
 
+/** Ya mostrados desde que se abrió la app: al cerrar el cartel puede redibujarse todo antes de guardarlos como vistos. */
+const avisosMostrados = new Set<string>();
+
 /** Cada aviso se muestra una sola vez por dispositivo; después queda a la vista en Salidas. */
 function mostrarAvisos() {
   if (cargando() || recorrido || document.querySelector("dialog[open]")) return;
   const vistos = avisosVistos();
-  const nuevos = avisosVigentes(datosAplicacion.asignaciones, HOY).filter((a) => !vistos.includes(claveAviso(a)));
+  const nuevos = avisosVigentes(datosAplicacion.asignaciones, HOY).filter((a) => !vistos.includes(claveAviso(a)) && !avisosMostrados.has(claveAviso(a)));
   if (!nuevos.length) return;
+  nuevos.forEach((a) => avisosMostrados.add(claveAviso(a)));
   const dialogo = abrirDialogo("avisos-dialog", `<h2>${nuevos.length === 1 ? "Aviso importante" : "Avisos importantes"}</h2>
     ${nuevos.map((a) => `<section><h3>${fechaLarga(a.fecha)} · ${escaparHtml(horaCorta(a.hora))}</h3>${detalleAviso(a)}${a.suspendida ? "" : `<p>Lugar: ${escaparHtml(a.puntoEncuentro || "a confirmar")}</p>`}</section>`).join("")}
     <button class="walk-link" data-cerrar>Entendido</button>`);
