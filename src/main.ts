@@ -30,6 +30,7 @@ import type { AlcanceSolicitud, Asignacion, Categoria, ConfiguracionOperacion, D
 import { modoDemo } from "./config/firebase";
 import { agruparCercanos, colorDia, cuandoEs, idsDeSalida, proximasSalidas } from "./utils/proximas";
 import { cargando, iniciarCarga, pasoListo } from "./utils/carga";
+import { avisosVigentes, claveAviso, conAviso, textoSalida, tieneAviso } from "./utils/avisos";
 import { panelAyuda } from "./views/ayuda";
 import { correoValido, normalizarCorreo, panelPermitido, tienePermisoAdmin } from "./utils/permisos";
 import { casita, salones } from "./data/salones";
@@ -317,6 +318,7 @@ function render() {
   bindEvents();
   bindCartel();
   atenderPendientes();
+  mostrarAvisos();
 }
 
 function icono(nombre: "ayuda"|"propios"|"mas"|"mapa"|"estadisticas"|"planificacion"|"informe"|"ubicacion"|"encuadrar"|"compartir") {
@@ -363,6 +365,103 @@ function enlaceWhatsApp(texto: string, territorioId?: number) {
   return "https://wa.me/?text=" + encodeURIComponent(texto + " " + url);
 }
 
+const CLAVE_AVISOS = "avisos-vistos";
+function avisosVistos(): string[] {
+  try { return JSON.parse(localStorage.getItem(CLAVE_AVISOS) ?? "[]"); } catch { return []; }
+}
+function marcarAvisosVistos(avisos: Asignacion[]) {
+  localStorage.setItem(CLAVE_AVISOS, JSON.stringify([...new Set([...avisosVistos(), ...avisos.map(claveAviso)])].slice(-60)));
+}
+
+function abrirDialogo(id: string, contenido: string) {
+  document.querySelector(`#${id}`)?.remove();
+  const dialogo = document.createElement("dialog");
+  dialogo.id = id;
+  dialogo.className = "dialogo-aviso";
+  dialogo.innerHTML = contenido;
+  dialogo.addEventListener("close", () => dialogo.remove());
+  document.body.append(dialogo);
+  dialogo.showModal();
+  dialogo.querySelectorAll("[data-cerrar]").forEach((boton) => boton.addEventListener("click", () => dialogo.close()));
+  return dialogo;
+}
+
+function detalleAviso(a: Asignacion) {
+  return `<div class="aviso-salida ${a.suspendida ? "suspendida" : ""}"><b>${a.suspendida ? "Se suspende" : "Hay un cambio"}</b>${a.aviso ? `<p>${escaparHtml(a.aviso)}</p>` : ""}</div>`;
+}
+
+/** Cada aviso se muestra una sola vez por dispositivo; después queda a la vista en Salidas. */
+function mostrarAvisos() {
+  if (cargando() || recorrido || document.querySelector("dialog[open]")) return;
+  const vistos = avisosVistos();
+  const nuevos = avisosVigentes(datosAplicacion.asignaciones, HOY).filter((a) => !vistos.includes(claveAviso(a)));
+  if (!nuevos.length) return;
+  const dialogo = abrirDialogo("avisos-dialog", `<h2>${nuevos.length === 1 ? "Aviso importante" : "Avisos importantes"}</h2>
+    ${nuevos.map((a) => `<section><h3>${fechaLarga(a.fecha)} · ${escaparHtml(horaCorta(a.hora))}</h3>${detalleAviso(a)}${a.suspendida ? "" : `<p>Lugar: ${escaparHtml(a.puntoEncuentro || "a confirmar")}</p>`}</section>`).join("")}
+    <button class="walk-link" data-cerrar>Entendido</button>`);
+  dialogo.addEventListener("close", () => marcarAvisosVistos(nuevos));
+}
+window.addEventListener("app-lista", mostrarAvisos);
+
+function abrirAviso(id: string) {
+  const salida = datosAplicacion.asignaciones.find((a) => a.id === id);
+  if (!salida) return;
+  const opcion = (valor: string, titulo: string, marcada: boolean) => `<label class="aviso-opcion"><input type="radio" name="clase" value="${valor}" ${marcada ? "checked" : ""}><span>${titulo}</span></label>`;
+  const dialogo = abrirDialogo("aviso-dialog", `<form method="dialog"><h2>Avisar un cambio</h2>
+    <p>${fechaLarga(salida.fecha)} · ${escaparHtml(horaCorta(salida.hora))}</p>
+    <fieldset><legend>¿Qué pasó?</legend>${opcion("suspendida", "Se suspende", !salida.aviso || Boolean(salida.suspendida))}${opcion("cambio", "Hay un cambio", Boolean(salida.aviso && !salida.suspendida))}</fieldset>
+    <label class="aviso-texto"><span></span><textarea name="aviso" rows="3" maxlength="160">${escaparHtml(salida.aviso ?? "")}</textarea></label>
+    <small>Lo va a ver cualquiera que abra la app. Si cambió la hora o el lugar, corregilo también en “Ver la semana”.</small>
+    <button type="submit" class="walk-link">Guardar aviso</button>
+    ${tieneAviso(salida) ? '<button type="button" class="walk-link secondary" data-quitar>Quitar el aviso</button>' : ""}
+    <button type="button" class="walk-link secondary" data-cerrar>Cancelar</button></form>`);
+  const form = dialogo.querySelector("form")!;
+  const texto = form.querySelector("textarea")!;
+  const suspende = () => new FormData(form).get("clase") === "suspendida";
+  const actualizar = () => {
+    texto.required = !suspende();
+    texto.placeholder = suspende() ? "Ej.: por lluvia" : "Ej.: nos encontramos en la plaza";
+    form.querySelector(".aviso-texto span")!.textContent = suspende() ? "Motivo (si querés)" : "¿Qué cambió?";
+  };
+  actualizar();
+  form.addEventListener("change", actualizar);
+  const guardar = async (suspendida: boolean, aviso: string) => {
+    const botones = form.querySelectorAll<HTMLButtonElement>("button");
+    botones.forEach((boton) => { boton.disabled = true; });
+    try {
+      // Se parte de la versión más nueva por si otra persona la editó con el formulario abierto.
+      const actual = datosAplicacion.asignaciones.find((a) => a.id === id);
+      if (!actual) throw new Error("La salida ya no existe.");
+      const guardada = await actualizarAsignacion(conAviso(actual, suspendida, aviso));
+      datosAplicacion.asignaciones = datosAplicacion.asignaciones.map((a) => a.id === id ? guardada : a);
+      if (tieneAviso(guardada)) marcarAvisosVistos([guardada]);
+      dialogo.close();
+      refrescarDatosLocales();
+      render();
+      if (tieneAviso(guardada)) abrirDialogo("aviso-listo", `<h2>Aviso guardado</h2><p>Aparece al abrir la app. Para que llegue enseguida, mandalo también al grupo.</p>
+        ${botonWhatsApp(guardada)}<button class="walk-link secondary" data-cerrar>Cerrar</button>`);
+    } catch (error) {
+      mostrarError(error);
+      botones.forEach((boton) => { boton.disabled = false; });
+    }
+  };
+  form.addEventListener("submit", (evento) => {
+    evento.preventDefault();
+    if (!suspende() && !texto.value.trim()) { texto.value = ""; texto.reportValidity(); return; }
+    void guardar(suspende(), texto.value);
+  });
+  form.querySelector("[data-quitar]")?.addEventListener("click", () => void guardar(false, ""));
+}
+
+function botonWhatsApp(a: Asignacion) {
+  return `<a class="whatsapp" target="_blank" rel="noopener noreferrer" href="${escaparHtml(enlaceWhatsApp(textoSalida(a) + "\n"))}">Mandar por WhatsApp</a>`;
+}
+
+/** Texto del lugar en la planilla, la imagen y el mensaje semanal. */
+function lugarPrograma(a: Asignacion, vacio: string) {
+  return (a.suspendida ? "SUSPENDIDA · " : "") + (a.puntoEncuentro || vacio);
+}
+
 /** Al abrir la app un día con salida, lo primero que se ve es la hora y el lugar. */
 function elegirInicio() {
   if (inicioResuelto || !datosAplicacion.asignaciones.length) return;
@@ -384,7 +483,7 @@ function fichaMapa(territorio: Territorio, m: ReturnType<typeof metricasTerritor
   const campana = datosAplicacion.campanas.find((item) => item.activa);
   const completado = campana?.completados.includes(territorio.id);
   const reservadas = datosAplicacion.reservas.filter((item) => item.territorioId === territorio.id && item.hasta >= fechaIsoLocal(HOY)).length;
-  const salidas = datosAplicacion.asignaciones.filter((a) => a.estado === "Programada" && a.fecha >= fechaIsoLocal(HOY) && territoriosAsignacion(a).includes(territorio.id))
+  const salidas = datosAplicacion.asignaciones.filter((a) => a.estado === "Programada" && !a.suspendida && a.fecha >= fechaIsoLocal(HOY) && territoriosAsignacion(a).includes(territorio.id))
     .sort((a, b) => `${a.fecha}${a.hora}`.localeCompare(`${b.fecha}${b.hora}`)).slice(0, 2);
   return `<div class="map-selection-card ${tarjetaMinimizada ? "collapsed" : ""}">
     <button id="toggle-selection-card" class="selection-toggle" aria-label="${tarjetaMinimizada ? "Expandir" : "Minimizar"} ficha"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
@@ -476,14 +575,16 @@ function tarjetaSalida(a: Asignacion, conDia: boolean) {
   const ids = [...territoriosAsignacion(a)].sort((x, y) => x - y);
   const [dia, fecha] = fechaLarga(a.fecha).split(", ");
   return `${conDia ? `<h3 class="salida-dia"><span>${dia}</span>${esHoy ? "<b>Hoy</b>" : ""}<time datetime="${a.fecha}">${fecha ?? ""}</time></h3>` : ""}
-  <article class="today-card ${esHoy ? "" : "upcoming"}" style="--dia:${colorDia(a.fecha)}">
+  <article class="today-card ${esHoy ? "" : "upcoming"} ${a.suspendida ? "suspendida" : ""}" style="--dia:${colorDia(a.fecha)}">
+    ${tieneAviso(a) ? detalleAviso(a) : ""}
     <div class="salida-cuerpo"><b class="salida-hora">${escaparHtml(horaCorta(a.hora))}</b><div>
       <strong>${escaparHtml(punto || "Lugar a confirmar")}</strong>
       ${a.encargado ? `<p>Encargado: ${escaparHtml(a.encargado)}</p>` : ""}
       ${a.grupo ? `<p>${escaparHtml(a.grupo)}</p>` : ""}
       ${ids.length ? `<p>${ids.length === 1 ? "Territorio" : "Territorios"} ${ids.join(", ")}</p>` : ""}</div></div>
-    <div class="salida-acciones">${territoriosAsignacion(a).map(id => esHoy ? `<button data-walk="${id}">Recorrer territorio ${id}</button>` : "").join("")}${!esHoy && salidasDelMapa().some((s) => s.id === a.id) ? `<button data-ver-salida="${escaparHtml(a.id)}">Ver en el mapa</button>` : ""}
-    ${punto ? `<a href="${enlace}" target="_blank" rel="noopener noreferrer">Cómo llegar</a>` : ""}</div>
+    <div class="salida-acciones">${territoriosAsignacion(a).map(id => esHoy && !a.suspendida ? `<button data-walk="${id}">Recorrer territorio ${id}</button>` : "").join("")}${!esHoy && salidasDelMapa().some((s) => s.id === a.id) ? `<button data-ver-salida="${escaparHtml(a.id)}">Ver en el mapa</button>` : ""}
+    ${punto && !a.suspendida ? `<a href="${enlace}" target="_blank" rel="noopener noreferrer">Cómo llegar</a>` : ""}
+    ${a.tipo === "Sin salida" ? "" : botonWhatsApp(a) + (esAdmin() ? `<button class="avisar" data-aviso="${escaparHtml(a.id)}">${tieneAviso(a) ? "Cambiar el aviso" : "Avisar un cambio"}</button>` : "")}</div>
   </article>`;
 }
 
@@ -495,7 +596,7 @@ function panelPlanificacion() {
   return `<div class="detail-head"><div><h2>Salidas</h2></div><button id="open-program" class="print-button">Ver la semana</button></div>
     ${hoy.length ? hoy.map((a, i) => tarjetaSalida(a, i === 0)).join("") : '<p class="empty">Hoy no hay salidas programadas.</p>'}
     <div class="section-title"><span>Próximas salidas</span>${puedeEditar ? '<button id="new-assignment">+ Nueva salida</button>' : ""}</div>
-    <div class="assignment-list">${proximas.map((a, i) => puedeEditar ? tarjetaAsignacion(a) : tarjetaSalida(a, a.fecha !== proximas[i - 1]?.fecha)).join("") || '<p class="empty">Todavía no hay próximas salidas cargadas.</p>'}</div>
+    <div class="assignment-list">${proximas.map((a, i) => tarjetaSalida(a, a.fecha !== proximas[i - 1]?.fecha)).join("") || '<p class="empty">Todavía no hay próximas salidas cargadas.</p>'}</div>
     ${puedeEditar&&finalizadas.length?`<div class="section-title"><span>Finalizadas recientemente</span></div><div class="assignment-list completed-list">${finalizadas.map(tarjetaAsignacion).join("")}</div>`:""}
     ${puedeEditar ? pendientes() : ""}`;
 }
@@ -902,7 +1003,7 @@ function cartelSalida() {
   const varias=salidas.length>1;
   return `<section class="cartel-salida" style="--dia:${colorDia(salida.fecha)}" aria-label="Próximas salidas">
     ${varias ? '<button data-cartel="-1" class="cartel-flecha" aria-label="Salida anterior">‹</button>' : ""}
-    <button id="cartel-ver" class="cartel-texto"><small>${varias ? `Próximas salidas · ${salidas.indexOf(salida)+1} de ${salidas.length}` : "Próxima salida"}</small>
+    <button id="cartel-ver" class="cartel-texto"><small>${salida.aviso ? `Cambio: ${escaparHtml(salida.aviso)}` : varias ? `Próximas salidas · ${salidas.indexOf(salida)+1} de ${salidas.length}` : "Próxima salida"}</small>
       <strong>${escaparHtml(cuandoEs(salida.fecha, salida.hora, HOY))}</strong>
       <span>${ids.length===1?"Territorio":"Territorios"} ${ids.join(", ")}${salida.puntoEncuentro ? ` · ${escaparHtml(salida.puntoEncuentro)}` : ""}</span></button>
     ${varias ? '<button data-cartel="1" class="cartel-flecha" aria-label="Salida siguiente">›</button>' : ""}
@@ -1074,12 +1175,12 @@ function modalPrograma() {
       const tipo = tipoAsignacion(item);
       const dia = indiceSalida === 0 ? nombreDiaPrograma(fecha) : "";
       const inicioFila = `<td class="program-day">${dia}</td><td class="program-time">${escaparHtml(item.hora)}</td>`;
-      const acciones = puedeEditarPrograma() ? `<span class="program-row-actions">${tipo === "Salida" && territoriosAsignacion(item).length ? `<button type="button" class="program-complete" data-complete-assignment="${escaparHtml(item.id)}" aria-label="Finalizar esta salida" title="Finalizar y cargar resultados">✓</button>` : ""}<button type="button" class="program-edit" data-edit-assignment="${escaparHtml(item.id)}" aria-label="Editar esta salida" title="Editar salida">✎</button><button type="button" class="program-delete" data-delete-assignment="${escaparHtml(item.id)}" aria-label="Eliminar esta salida" title="Eliminar salida">×</button></span>` : "";
+      const acciones = puedeEditarPrograma() ? `<span class="program-row-actions">${tipo === "Salida" && !item.suspendida && territoriosAsignacion(item).length ? `<button type="button" class="program-complete" data-complete-assignment="${escaparHtml(item.id)}" aria-label="Finalizar esta salida" title="Finalizar y cargar resultados">✓</button>` : ""}<button type="button" class="program-edit" data-edit-assignment="${escaparHtml(item.id)}" aria-label="Editar esta salida" title="Editar salida">✎</button><button type="button" class="program-delete" data-delete-assignment="${escaparHtml(item.id)}" aria-label="Eliminar esta salida" title="Eliminar salida">×</button></span>` : "";
       if (tipo === "Sin salida" || tipo === "Reunion") {
-        const texto = item.puntoEncuentro || (tipo === "Sin salida" ? "No hay salida" : "Reunión");
+        const texto = lugarPrograma(item, tipo === "Sin salida" ? "No hay salida" : "Reunión");
         return `<tr class="day-${tono} program-special-row">${inicioFila}<td colspan="4" class="program-special"><span>${escaparHtml(texto)}</span>${acciones}</td></tr>`;
       }
-      return `<tr class="day-${tono}">${inicioFila}<td class="program-meeting">${escaparHtml(item.puntoEncuentro || "A confirmar")}</td><td class="program-territories"><span>${escaparHtml(etiquetaTerritorioAsignacion(item))}</span>${item.cuadraIds?.length?`<small>${item.cuadraIds.length} cuadras</small>`:""}</td><td>${escaparHtml(item.encargado || "")}</td><td class="program-groups"><span>${escaparHtml(item.grupo || "")}</span>${acciones}</td></tr>`;
+      return `<tr class="day-${tono}">${inicioFila}<td class="program-meeting">${escaparHtml(lugarPrograma(item, "A confirmar"))}</td><td class="program-territories"><span>${escaparHtml(etiquetaTerritorioAsignacion(item))}</span>${item.cuadraIds?.length?`<small>${item.cuadraIds.length} cuadras</small>`:""}</td><td>${escaparHtml(item.encargado || "")}</td><td class="program-groups"><span>${escaparHtml(item.grupo || "")}</span>${acciones}</td></tr>`;
     }).join("");
   }).join("");
   const puedeEditar = puedeEditarPrograma();
@@ -1087,8 +1188,8 @@ function modalPrograma() {
     const ids = territoriosAsignacion(item);
     const tipo = tipoAsignacion(item);
     const datos = [ids.length ? `Territorio ${ids.join(", ")}` : tipo === "Telefonica" ? "Telefónica" : tipo === "Revisitas" ? "Revisitas" : "", item.encargado && `Encargado: ${item.encargado}`, item.grupo].filter(Boolean);
-    return `<article><strong>${tipo === "Sin salida" ? "" : `${escaparHtml(item.hora)} hs · `}${escaparHtml(item.puntoEncuentro || (tipo === "Reunion" ? "Reunión" : tipo === "Sin salida" ? "No hay salida" : "Lugar a confirmar"))}</strong>${datos.length ? `<p>${datos.map(escaparHtml).join(" · ")}</p>` : ""}
-      ${puedeEditar ? `<div class="program-list-actions">${tipo === "Salida" && ids.length ? `<button type="button" data-complete-assignment="${escaparHtml(item.id)}">Finalizar</button>` : ""}<button type="button" data-edit-assignment="${escaparHtml(item.id)}">Editar</button><button type="button" data-delete-assignment="${escaparHtml(item.id)}">Eliminar</button></div>` : ""}</article>`;
+    return `<article><strong>${tipo === "Sin salida" ? "" : `${escaparHtml(item.hora)} hs · `}${escaparHtml(lugarPrograma(item, tipo === "Reunion" ? "Reunión" : tipo === "Sin salida" ? "No hay salida" : "Lugar a confirmar"))}</strong>${datos.length ? `<p>${datos.map(escaparHtml).join(" · ")}</p>` : ""}
+      ${puedeEditar ? `<div class="program-list-actions">${tipo === "Salida" && !item.suspendida && ids.length ? `<button type="button" data-complete-assignment="${escaparHtml(item.id)}">Finalizar</button>` : ""}<button type="button" data-edit-assignment="${escaparHtml(item.id)}">Editar</button><button type="button" data-delete-assignment="${escaparHtml(item.id)}">Eliminar</button></div>` : ""}</article>`;
   }).join("")}</section>`).join("") || '<p class="empty">No hay salidas cargadas para esta semana.</p>';
   return `<dialog id="program-dialog" class="program-dialog"><div class="program-shell">
     <div class="program-toolbar"><div class="program-week-nav"><button id="program-prev" aria-label="Semana anterior">←</button><span>Cambiar semana</span><button id="program-next" aria-label="Semana siguiente">→</button></div><div class="program-toolbar-actions">${puedeEditar ? '<button id="program-duplicate-week">Duplicar anterior</button><button id="program-new-assignment">+ Nueva salida</button>' : ""}<button id="share-program">Compartir</button>${puedeEditar ? '<button id="image-program">Guardar imagen</button><button id="print-program" class="primary">Imprimir / PDF</button>' : ""}<button type="button" class="program-close" data-close="program-dialog" aria-label="Cerrar">×</button></div></div>
@@ -1115,7 +1216,7 @@ async function duplicarSemanaAnterior() {
   if (!confirm(`Se copiarán ${anteriores.length} actividades a la semana actual. Las repetidas se omitirán. ¿Continuar?`)) return;
   const existentes = new Set(datosAplicacion.asignaciones.filter((item) => item.fecha >= semanaPrograma && item.fecha <= fechaIsoLocal(desplazarDias(inicioActual,6))).map(firmaAsignacion));
   const nuevas: Array<Omit<Asignacion,"id">> = anteriores.map((item) => {
-    const { id: _id, creadoPor: _creadoPor, creadoEn: _creadoEn, actualizadoEn: _actualizadoEn, completadaEn: _completadaEn, demo: _demo, ...base } = item;
+    const { id: _id, creadoPor: _creadoPor, creadoEn: _creadoEn, actualizadoEn: _actualizadoEn, completadaEn: _completadaEn, demo: _demo, suspendida: _suspendida, aviso: _aviso, ...base } = item;
     return { ...base, fecha: fechaIsoLocal(desplazarDias(new Date(`${item.fecha}T12:00:00`),7)), estado:"Programada" as const };
   }).filter((item) => !existentes.has(firmaAsignacion(item)));
   if (!nuevas.length) return alert("La semana actual ya contiene esas actividades.");
@@ -1153,7 +1254,7 @@ function modalSolicitud() {
 
 function textoPrograma() {
   const { desde, hasta } = rangoSemana(new Date(`${semanaPrograma}T12:00:00`));
-  const filas = asignacionesDeSemana().map((item) => `${nombreDiaPrograma(item.fecha)} · ${item.hora} · ${item.puntoEncuentro || "A confirmar"} · ${etiquetaTerritorioAsignacion(item)} · Enc.: ${item.encargado || "—"} · Grupos: ${item.grupo || "—"}`);
+  const filas = asignacionesDeSemana().map((item) => `${nombreDiaPrograma(item.fecha)} · ${item.hora} · ${lugarPrograma(item, "A confirmar")} · ${etiquetaTerritorioAsignacion(item)} · Enc.: ${item.encargado || "—"} · Grupos: ${item.grupo || "—"}`);
   return [`Salidas al ministerio`, capitalizar(rangoProgramaTexto(desde, hasta)), "", ...(filas.length ? filas : ["Sin salidas cargadas."])].join("\n");
 }
 
@@ -1250,10 +1351,10 @@ function crearImagenPrograma() {
       { texto: item?.hora ?? "", desde: 1, fondo: azul },
     ];
     if (item && (tipo === "Sin salida" || tipo === "Reunion")) {
-      celdas.push({ texto: item.puntoEncuentro || (tipo === "Sin salida" ? "No hay salida" : "Reunión"), desde: 2, hasta: 6 });
+      celdas.push({ texto: lugarPrograma(item, tipo === "Sin salida" ? "No hay salida" : "Reunión"), desde: 2, hasta: 6 });
     } else {
       celdas.push(
-        { texto: item?.puntoEncuentro || "", desde: 2 },
+        { texto: item ? lugarPrograma(item, "") : "", desde: 2 },
         { texto: item ? etiquetaTerritorioAsignacion(item) : "", desde: 3 },
         { texto: item?.encargado || "", desde: 4 },
         { texto: item?.grupo || "", desde: 5 },
@@ -1585,6 +1686,7 @@ function bindEvents() {
   const dialog=document.querySelector<HTMLDialogElement>("#record-dialog");
   ["#new-record-top","#new-record-inline","#new-record-detail"].forEach(id=>document.querySelector(id)?.addEventListener("click",()=>{const campo=dialog?.querySelector<HTMLSelectElement>("[name=territorioId]");if(campo)campo.value=String(seleccionado);dialog?.showModal();}));
   ["#close-dialog","#cancel-dialog"].forEach(id=>document.querySelector(id)?.addEventListener("click",()=>dialog?.close()));
+  document.querySelectorAll<HTMLButtonElement>("[data-aviso]").forEach((boton)=>boton.addEventListener("click",()=>abrirAviso(boton.dataset.aviso!)));
   document.querySelector("#new-assignment")?.addEventListener("click",()=>{asignacionEditandoId=null;render();document.querySelector<HTMLDialogElement>("#assignment-dialog")?.showModal();});
   document.querySelector("#program-new-assignment")?.addEventListener("click",()=>{asignacionEditandoId=null;render();document.querySelector<HTMLDialogElement>("#assignment-dialog")?.showModal();});
   document.querySelector("#program-duplicate-week")?.addEventListener("click",async()=>{try{await duplicarSemanaAnterior();}catch(error){mostrarError(error);}});

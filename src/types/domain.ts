@@ -67,6 +67,10 @@ export interface Asignacion {
   encargado?: string;
   tipo?: "Salida" | "Telefonica" | "Revisitas" | "Reunion" | "Sin salida";
   estado: "Programada" | "Completada" | "Cancelada";
+  /** Sigue en el programa, marcada como suspendida, para que nadie vaya. */
+  suspendida?: boolean;
+  /** Motivo de la suspensión o cambio que se avisa al abrir la app. */
+  aviso?: string;
   creadoPor?: string;
   creadoEn?: string;
   actualizadoEn?: string;

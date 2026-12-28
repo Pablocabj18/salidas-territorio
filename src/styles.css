@@ -658,3 +658,30 @@ button:focus-visible,a:focus-visible,summary:focus-visible,.search:focus-within 
 .salon-ficha strong { display:block; padding-right:22px; font-size:18px; color:#1746c7; }
 .salon-ficha a { display:grid; place-items:center; min-height:44px; margin-top:10px; border-radius:10px; background:#1746c7; color:#fff; font-weight:700; text-decoration:none; }
 .salon-ficha .maplibregl-popup-close-button { width:40px; height:40px; font-size:24px; }
+
+/* Avisos de cambios */
+.aviso-salida { margin:0 0 12px; padding:12px 14px; border:2px solid #b06a00; border-radius:12px; background:#fff4dc; color:#4a2d00; }
+.aviso-salida.suspendida { border-color:#a72720; background:#fdeceb; color:#7d1712; }
+.today-card>.aviso-salida { display:block; margin:0 0 12px; }
+.aviso-salida b { display:block; font-size:20px; line-height:1.25; }
+.aviso-salida p { margin:4px 0 0!important; font-size:18px!important; line-height:1.4; overflow-wrap:anywhere; }
+.today-card.suspendida { border-left-color:#a72720; background:#fff; }
+.today-card.suspendida .salida-hora { color:#5d625b; text-decoration:line-through; }
+.cartel-texto small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.today-card .whatsapp { margin-top:0; background:#e3f6e9; border:1px solid #9fd3b2; color:#0f5a31; }
+.today-card button.avisar { background:#fff; border:1px solid #b06a00; color:#7a4700; }
+.dialogo-aviso { width:min(440px,calc(100vw - 28px)); max-height:calc(100dvh - 28px); overflow:auto; box-sizing:border-box; padding:22px; border-radius:18px; font-size:17px; line-height:1.45; }
+.dialogo-aviso h2 { margin:0 0 12px; font-size:24px; }
+.dialogo-aviso h3 { margin:0 0 8px; font-size:18px; }
+.dialogo-aviso section { margin-bottom:18px; }
+.dialogo-aviso p { margin:0 0 12px; }
+.dialogo-aviso .walk-link { width:100%; box-sizing:border-box; margin:10px 0 0; border:0; font-size:17px; cursor:pointer; }
+.dialogo-aviso .walk-link.secondary { border:1px solid #155541; }
+.dialogo-aviso fieldset { display:grid; gap:8px; margin:0 0 14px; padding:0; border:0; }
+.dialogo-aviso legend,.aviso-texto span { margin-bottom:6px; font-weight:700; }
+.aviso-opcion { display:flex; align-items:center; gap:12px; min-height:50px; padding:0 14px; border:1px solid #c9ccc2; border-radius:12px; background:#fff; cursor:pointer; }
+.aviso-opcion:has(:checked) { border:2px solid #155541; background:#eaf4ee; font-weight:700; }
+.aviso-opcion input { width:22px; height:22px; accent-color:#155541; }
+.aviso-texto span { display:block; }
+.aviso-texto textarea { width:100%; box-sizing:border-box; padding:12px; border:1px solid #8b9189; border-radius:12px; background:#fff; font:inherit; resize:vertical; }
+.dialogo-aviso small { display:block; margin:8px 0 4px; font-size:15px; color:#5d625b; }

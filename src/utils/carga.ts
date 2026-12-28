@@ -12,6 +12,7 @@ function terminar() {
   if (!pantalla || pantalla.classList.contains("lista")) return;
   document.querySelector("#app")?.removeAttribute("inert");
   pantalla.classList.add("lista");
+  window.dispatchEvent(new Event("app-lista"));
   window.setTimeout(() => pantalla.remove(), 350);
 }
 

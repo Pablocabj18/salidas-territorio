@@ -13,7 +13,7 @@ export function proximasSalidas(asignaciones: Asignacion[], hoy: Date) {
   const desde = fechaIsoLocal(hoy);
   const { hasta } = rangoSemana(hoy);
   return asignaciones
-    .filter((a) => a.estado === "Programada" && (a.tipo ?? "Salida") === "Salida" && a.fecha >= desde && a.fecha <= hasta && idsDeSalida(a).length > 0)
+    .filter((a) => a.estado === "Programada" && !a.suspendida && (a.tipo ?? "Salida") === "Salida" && a.fecha >= desde && a.fecha <= hasta && idsDeSalida(a).length > 0)
     .sort((a, b) => `${a.fecha}${a.hora}`.localeCompare(`${b.fecha}${b.hora}`));
 }
 

@@ -20,6 +20,8 @@ const temas: Tema[] = [
     pasos: [
       { texto: "Tocá <b>Salidas</b> en el menú. Vas a ver el día, la hora y el lugar de encuentro." },
       { texto: "Si no sabés llegar, tocá <b>Cómo llegar</b>. Se abre el mapa del teléfono.", dibujo: boton("Cómo llegar", "claro") },
+      { texto: "Para contarle a alguien, tocá <b>Mandar por WhatsApp</b> y elegí a quién.", dibujo: boton("Mandar por WhatsApp", "claro") },
+      { texto: "Si una salida se suspende o cambia, te lo avisamos al abrir la app. También lo vas a ver en <b>Salidas</b>." },
       { texto: "En el <b>Mapa</b>, los territorios de esta semana están pintados y tienen una banderita con el día y la hora. Cada día tiene su color.", dibujo: mapaSalida },
       { texto: "Las <b>casitas azules</b> del mapa son los salones. Tocá una para ver la dirección y cómo llegar.", dibujo: `<span class="salon-mapa">${casita}</span>` },
     ],
