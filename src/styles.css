@@ -615,3 +615,12 @@ button:focus-visible,a:focus-visible,summary:focus-visible,.search:focus-within 
 .dibujo-mapa { display:block; width:100%; max-width:260px; margin:auto; }
 /* En papel no hay botones de edición: la planilla conserva sus anchos originales. */
 @media print { .program-table .col-meeting { width:40%; } .program-table .col-groups { width:10%; } }
+/* Programa en celular: semana y cierre arriba, acciones en una grilla pareja. */
+@media (max-width:760px) {
+  .program-toolbar { position:relative; flex-direction:column; align-items:stretch; gap:10px; }
+  .program-week-nav { order:0; min-height:44px; padding-right:54px; }
+  .program-week-nav button { width:44px; }
+  .program-toolbar-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(118px,1fr)); gap:8px; }
+  .program-toolbar-actions #program-new-assignment { grid-column:1/-1; order:-1; margin:0; background:#155541; border-color:#155541; color:#fff; font-size:16px; }
+  .program-toolbar .program-close { position:absolute; top:0; right:0; }
+}
